@@ -1,8 +1,6 @@
 ---
 name: eval-runner
 description: "Generates metric calculation functions and formatted comparison reports from an evaluation plan or metric list with experimental result data. Trigger when the user has experiment outputs and wants to compute metrics, compare runs, or produce a readable evaluation report — even without mentioning 'eval-runner' explicitly. Also trigger when the user says things like 'calculate metrics', 'compare these results', 'show me how the model did', or 'make a results table'."
-user-invocable: true
-allowed-tools: Read, Write
 ---
 
 # Eval Runner
@@ -10,6 +8,8 @@ allowed-tools: Read, Write
 Takes `evaluation_plan.md` or a metric list as input,
 **generates calculation functions**, and outputs experiment results in a **readable report format**.
 This is the execution part of Stage 8, continuing from the output of `eval-planner`.
+
+Use the project's declared acceptance conditions and actual paths. Non-ML evidence can be test results, file hashes, format validation, specified errors, latency, or resource measurements; no model or training dataset is required. Generate or extend reusable calculation code only when the existing tools cannot produce the needed result. Record unexecuted checks as unverified rather than creating numeric scores for boolean contracts.
 
 ---
 
@@ -108,7 +108,7 @@ Then SI-SDR >= 12.0 dB → **PASS** (measured: 12.8 dB)
 
 ## Notes
 - Always verify that metric direction (↑/↓) and threshold comparison direction match
-- When comparing multiple experiments, specify that identical datasets, splits, and random seeds were used
+- When comparing runs, record comparable inputs and environments; datasets, splits, and random seeds apply only when relevant
 - Report p-value or bootstrap CI when statistical significance is needed
 - Calculation library & version reference: `references/reference.md`
 

@@ -89,11 +89,11 @@
 - Outputs:
     <name>: <type>, <unit>, <range>
 - Constraints:
-    (performance / memory / accuracy / determinism constraints with numeric bounds)
+    (explicit constraints; numeric bounds where meaningful, otherwise observable conditions)
 - Acceptance Criteria:
     Given <precondition>,
     When  <action or event>,
-    Then  <measurable result with numeric threshold>
+    Then  <observable result: numeric bound, boolean, format, set membership, or specified error>
     (Add multiple Given/When/Then if needed)
 - Tests:
     Unit:        tests/unit/test_<name>.py

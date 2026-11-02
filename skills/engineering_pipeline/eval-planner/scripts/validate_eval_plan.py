@@ -11,9 +11,9 @@ Checks:
   1. File exists and is non-empty
   2. Has Metadata section (Source, Domain, Date)
   3. Has at least one Metrics by Task table
-  4. All metrics have numeric Baseline, Target, Stretch values (no "TBD")
+  4. Flag unspecified targets; observable boolean/schema outcomes are also valid
   5. Has Acceptance Criteria (Given/When/Then format)
-  6. Has Evaluation Dataset specified
+  6. Has evaluation input/dataset/fixture section
   7. Has REQ/UF Mapping section
   8. Primary metric count = 1 per task (not multiple)
 
@@ -69,9 +69,9 @@ def check_eval_plan(plan_path: str) -> int:
     # 4. No TBD in numeric threshold columns
     tbd_count = len(re.findall(r'\bTBD\b', content, re.IGNORECASE))
     results.append({
-        "check": "숫자 임계값에 TBD 없음",
+        "check": "수락 조건에 TBD 없음",
         "passed": tbd_count == 0,
-        "detail": "모든 임계값 지정됨" if tbd_count == 0 else f"TBD {tbd_count}개 발견 — 구체적 숫자로 교체 필요",
+        "detail": "TBD 미발견 (실제 충족은 별도 검증)" if tbd_count == 0 else f"TBD {tbd_count}개 발견 — 관측 가능한 조건 지정 필요",
         "warning_only": tbd_count > 0
     })
 
@@ -84,11 +84,11 @@ def check_eval_plan(plan_path: str) -> int:
     })
 
     # 6. Evaluation Dataset
-    has_dataset = bool(re.search(r'Evaluation Dataset|평가 데이터셋', content, re.IGNORECASE))
+    has_dataset = bool(re.search(r'Evaluation (?:Dataset|Inputs|Fixtures)|평가 (?:데이터셋|입력|픽스처)', content, re.IGNORECASE))
     results.append({
-        "check": "Evaluation Dataset 명시",
+        "check": "평가 데이터셋·입력·픽스처 명시",
         "passed": has_dataset,
-        "detail": "데이터셋 지정됨" if has_dataset else "Evaluation Dataset 항목 없음"
+        "detail": "평가 입력 섹션 발견" if has_dataset else "Evaluation Dataset/Inputs/Fixtures 항목 없음"
     })
 
     # 7. REQ/UF Mapping

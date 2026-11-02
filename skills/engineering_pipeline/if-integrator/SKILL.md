@@ -1,11 +1,11 @@
 ---
 name: if-integrator
 description: "Integrates implemented Unit Functions (UFs) into Integration Function (IF) level modules. Generates integration glue code, public API interfaces, integration tests, and validates that the combined UF outputs satisfy the parent IF's I/O contract and acceptance criteria. Trigger when the user says 'integrate UFs into IF', 'build IF module', 'write integration code', 'assemble unit functions', or 'create integration tests'."
-user-invocable: true
-allowed-tools: Read, Write
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.
+
+Resolve code and test inputs from the project's actual package layout and UF implementation mappings. `src/uf/` and `src/if/` below are new-project examples. Keep existing APIs and cohesive modules; an IF need not correspond to exactly one file or require a trace ID in its public function name.
 
 # IF Integrator
 
@@ -42,7 +42,7 @@ This skill bridges UF-level implementation and system-level validation.
 For each IF, produce an integration module that:
 - Imports the relevant UF functions from `src/uf/`
 - Orchestrates UF calls in dependency order (sequential, parallel, or conditional)
-- Exposes a single public entry-point function named `if_<id>_<snake_name>(**kwargs)`
+- Reuses the project's public entry point; for a new API, `if_<id>_<snake_name>(**kwargs)` is one naming example. Record the IF-to-entry-point mapping.
 - Maps the IF-level I/O contract to internal UF arguments
 - Handles inter-UF data conversion if type/shape mismatches are detected
 
@@ -81,7 +81,7 @@ def if_01_<snake_name>(
 ### Step 3 — Generate Integration Tests per IF
 For each IF, produce integration tests that:
 - Exercise the full UF call chain through the IF entry point
-- Assert the IF-level acceptance criteria (Given/When/Then with numeric thresholds)
+- Assert the IF-level acceptance criteria (observable Given/When/Then results; numeric thresholds where applicable, otherwise boolean, schema, set-membership, or specified-error checks)
 - Include boundary tests for IF-level inputs
 - Mock unavailable external dependencies (hardware, services) as fixtures
 
@@ -107,8 +107,8 @@ Record the integration result in `reports/impl/if_integration_report_<timestamp>
 
 | File | Description |
 |---|---|
-| `src/if/<module_name>.py` | IF integration module, one file per IF |
-| `tests/integration/test_<module_name>.py` | Integration test file per IF |
+| Existing package path (`src/if/<module_name>.py` for a new layout) | Cohesive integration code with explicit IF mapping |
+| Existing integration test path | Tests cover each IF contract; file grouping follows project conventions |
 | `reports/impl/if_integration_report_<timestamp>.md` | Integration status report |
 
 ---

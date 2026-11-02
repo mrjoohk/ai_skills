@@ -79,7 +79,8 @@ class TestParse(unittest.TestCase):
         self.assertEqual(b[0]["level"], 4)
 
     def test_rejects(self):
-        figs = ("![a](img/a.png)", "![a](hwpx:../x.hwpx#1)", "![a](hwpx:bridge/x.hwpx#1)", "![a](hwpx:K:/x.hwpx#1)",
+        figs = ("![a](img/a.txt)", "![a](../a.png)", "![a](bridge/a.png)", "![a](.GIT/a.png)", "![a](K:/a.png)",
+                "![a](hwpx:../x.hwpx#1)", "![a](hwpx:bridge/x.hwpx#1)", "![a](hwpx:K:/x.hwpx#1)",
                 "![a](hwpx:src/x.docx#1)", "![a](hwpx:src/x.hwpx#0)", "![](hwpx:src/x.hwpx#1)",
                 # 꼴이 틀린 그림 줄(검토 D1-02) — 본문 글자로 들어가지 않고 명세 오류
                 " ![a](hwpx:src/x.hwpx#1)", '![a](hwpx:src/x.hwpx#1 "51,5x30")', "![a](hwpx:src/x.hwpx#1)。",
@@ -90,6 +91,8 @@ class TestParse(unittest.TestCase):
                 # 첫 블록 그림·그림 연속(D1-05)
                 "![a](hwpx:src/x.hwpx#1)\n1) 단계", "1) 단계\n![a](hwpx:src/x.hwpx#1)\n![b](hwpx:src/x.hwpx#2)")
         ins.parse_blocks("1) 단계\n![a](hwpx:src/x.hwpx#1 \"5.5x3\")")             # 양성 대조: 글자 문단 뒤 그림 하나
+        fb = ins.parse_blocks("1) 단계\n![캡션](img/a.png \"150x42\")")[1]            # 그림 파일 줄(P-053)
+        self.assertEqual((fb["file"], fb["size"], fb["caption"], "src" in fb), ("img/a.png", [150.0, 42.0], "캡션", False))
         for bad in bads + tuple("1) 단계\n" + f for f in figs):
             with self.subTest(bad=bad), self.assertRaises(ins.SpecError):
                 ins.parse_blocks(bad)
@@ -156,6 +159,38 @@ class TestInsert(unittest.TestCase):
         self.assertIn("+개요 2", rec["styles_changed"])                      # 출처 스타일이 더해짐 — 경고
         self.assertTrue(any("스타일이 더해졌다" in w for w in rec["warnings"]))
         self.assertEqual(rec["literal_refs"], [("s0.p6", "본문에 그림 1 과 그림 2 를 본다.")])
+
+    def test_picture_file(self):
+        """그림 파일 줄(P-053): 그 자리에 InsertPicture + 캡션 넣기 — 캡션 번호 차례·넣은 곳 밖 대조는 hwpx 그림과 같다."""
+        (self.tmp / "img").mkdir()
+        (self.tmp / "img" / "a.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        spec = SPEC + "- 화면 확인\n![화면 결과](img/a.png \"150x42\")\n"
+        rec, fake = self.run_insert(spec)
+        self.assertTrue(rec["ok"], rec.get("error"))
+        self.assertEqual(rec["check"]["added"], 7)
+        self.assertEqual(rec["steps"][-1]["file"], "img/a.png")
+        self.assertIn(("InsertPicture", "a.png", 1, 150.0, 42.0), fake.log)
+        x = fake.docs["결과.hwpx"]
+        self.assertEqual(x.count("<PICTURE"), 5)
+        self.assertIn("화면<NBSPACE />결과", x)                            # 가짜는 InsertText 빈칸을 NBSPACE 로
+        # 캡션 제목이 명세와 다르면(캡션 넣기가 다른 글을 넣음) 저장하지 않는다
+        self.out.unlink()
+        orig = ins.wd.attach_caption
+
+        def wrong(s, idx, anchor, cap, clean=True, in_caption=None):
+            return orig(s, idx, anchor, dict(cap, title="다른 제목"), clean)
+        with mock.patch.object(ins.wd, "attach_caption", wrong):
+            rec, _ = self.run_insert(spec)
+        self.assertFalse(rec["ok"])
+        self.assertIn("그림 캡션", rec["error"])
+
+    def test_picture_file_insert_fails(self):
+        (self.tmp / "img").mkdir()
+        (self.tmp / "img" / "a.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        with mock.patch.object(FakeHwp, "picture_mode", "fail"), self.assertRaises(api.EditFailed) as cm:
+            self.run_insert(SPEC + "- 화면 확인\n![화면 결과](img/a.png)\n")
+        self.assertIn("그림 넣기 실패", str(cm.exception))
+        self.assertFalse(self.out.exists())
 
     def test_caption_title_mismatch_not_saved(self):
         rec, _ = self.run_insert(SPEC.replace("![할당 창]", "![다른 창]"))

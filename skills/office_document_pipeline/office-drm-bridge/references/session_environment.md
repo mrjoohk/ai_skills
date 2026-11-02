@@ -4,11 +4,14 @@ Windows에서 Office·한글 COM을 사용할 수 있으면 doc-writer backend�
 
 | 확장자 | Windows 직접 실행 | 브리지 연산 |
 |---|---|---|
-| xlsx·xlsm·xlsb·xls, docx·docm·doc, pptx·pptm·ppt | `doc-writer/backends/office-reader/scripts/read_office_doc.py`, `office-writer/scripts/write_office_doc.py` | read·search·dump·protect·replace·fill |
+| xlsx·xlsm·xlsb·xls, docx·docm·doc, pptx·pptm·ppt | `doc-writer/backends/office-reader/scripts/read_office_doc.py`, `render_office_doc.py`, `office-writer/scripts/write_office_doc.py` | read·search·dump·render·protect·replace·fill |
 | hwpx·hwp | `doc-writer/backends/hwp/scripts/hwpx_drm.py` | inspect·outline·tables·fields·search·verify·fill·replace·images |
-| hwpx·hwp 끼워 넣기·그림 꾸러미 | `tools/doc-writer/insert_doc.py`, `figure_pack.py` | insert·figpack |
+| hwpx·hwp 끼워 넣기·그림 꾸러미 | `doc-writer/runtime/insert_doc.py`, `figure_pack.py` | insert·figpack |
+| 내용 명세(.md) → 새 hwpx | `doc-writer/runtime/write_doc.py`(앞에 `fake_write.py` 판정) | write |
+| SDD 설계 모델(model.json) → 그림·명세, 여러 모델 → 전체 실행 개념도 | `sdd-uml/runtime/sdd_uml.py all`·`doctor`·`merge` (java·고정 PlantUML jar·맑은 고딕) | sdd |
+| ICD 그림 원본 폴더(uml) → 그림·검사 보고 | `icd-writer/runtime/icd_render_check.py` (sdd-uml 엔진 — java·고정 jar·맑은 고딕) | icd |
 
-backend 경로는 설치된 `.claude/skills/` 아래 `doc-writer/` 기준이다. 작성기는 `tools/doc-writer/`, 공통 한글 모듈은 `tools/hwpx-drm/`에 설치해 상대 import 계약을 유지한다. `.package.zip` 템플릿은 HWP API가 HWPX 형식으로 명시해 연다. 브리지 입력은 업무 문서 확장자로 제한된다.
+backend·작성기는 공용 정본 또는 설치된 사용자·프로젝트 스킬의 `doc-writer/` 안에 있다. 작성기(`runtime/`)는 같은 스킬의 `backends/hwp`를 가져오며, 워커가 `--root` 또는 `AI_PROJECT_ROOT`로 정한 실제 프로젝트를 전달받아 명세의 상대 경로를 푼다. 스킬 설치 위치는 프로젝트 루트가 아니다. 프로젝트 `tools/`는 쓰지 않는다. `.package.zip` 템플릿은 HWP API가 HWPX 형식으로 명시해 연다. 브리지 입력은 업무 문서 확장자로 제한된다. 한글에 Office 전용 `read`·`dump`·`protect`를 요청하면 거절된다.
 
 ## 작업 전
 
@@ -16,6 +19,14 @@ backend 경로는 설치된 `.claude/skills/` 아래 `doc-writer/` 기준이다.
 2. 현재 대화와 프로젝트 규칙에서 허용된 입력·연산·출력 위치를 확인한다. 기존 허용 범위를 다시 승인받을 필요는 없다.
 3. 한글이 실행 중이면 backend가 중단한다. 사용자가 편집하는 앱을 종료하지 않는다. Office 문서도 잠금 파일이나 활성 PowerPoint 창이 있으면 중단할 수 있다.
 4. 경로는 프로젝트 안의 상대 경로를 쓴다. 원본 파일은 저장하지 않으며 결과는 새 파일로 남긴다.
+
+## 한글 요청의 명세
+
+- 필드가 있으면 `fill`, 자리표시 글자는 선행 `search`를 확인한 뒤 `replace`를 쓴다. `replace`는 머리말·꼬리말·각주·메모·필드 값도 바꿀 수 있으며 여러 줄 치환은 받지 않는다.
+- `insert`는 `spec`·`before`·새 `out`, `figpack`은 새 `out_dir`가 필요하다. `only`는 `1,3`처럼 빈칸 없는 번호 목록이다. 두 연산과 `write`의 도구는 스킬 `doc-writer/runtime/`에 있고 배포 지문과 일치해야 한다.
+- `insert` 명세의 문서 출처와 그림 파일 모두 프로젝트 안·`.git/`·`bridge/` 밖의 존재하는 파일이어야 한다. 그림 파일은 png·jpg·jpeg·bmp·gif·wmf·emf만 경로 검사를 통과한다. 번들 `insert_doc.py`는 문서 출처(`hwpx:경로#번호`)와 그림 파일을 모두 넣는다.
+- `write`는 `path`에 명세(.md)를 준다. 출력 `out`·`template`·`table_style`은 명세 json 머리에서 읽고 검사한다. `out`이 이미 있으면 거절한다(덮어쓰기 없음). 가짜 쓰기 판정이 통과해야 한/글을 띄운다.
+- `inspect`·`outline`·`tables`·`fields`·`search` 결과는 `bridge/quarantine/<id>_md/<파일>.<연산>.md`, insert·figpack 보고는 `<id>_insert_report.md`·`<id>_pack_report.md`, write 보고·결과 md·가짜 쓰기 판정은 `<id>_write_report.md`·`<id>_write.md`·`<id>_fake.json`에 남는다. 보고에는 본문·캡션 글자가 포함될 수 있다.
 
 ## 보호 정책
 

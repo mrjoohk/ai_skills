@@ -1,0 +1,29 @@
+@startuml D-MHS-CII-SFR-001_ACT
+!include sdd_style.puml
+|CLS 연동 송수신 CSU|
+start
+:CLS 통신 소켓 초기화;
+if (소켓 생성 성공?) then ([예])
+else ([아니오])
+  :오류 로그 기록;
+  stop
+endif
+repeat
+  :MDF input parameter 읽기;
+  |CLIO S/W|
+  :CLS IO 계측 데이터 송신;
+  |CLS 연동 송수신 CSU|
+  :CLS IO 계측 데이터 수신;
+  :계측 데이터를 GUI 형식으로 변환 후 전송;
+  if (짝수 주기?) then ([예])
+    :GUI 수정값을 반영 데이터에 반영;
+    :CLS IO 반영 데이터 생성;
+    :CLS IO 반영 데이터 송신;
+    |CLIO S/W|
+    :CLS IO 반영 데이터 수신;
+    |CLS 연동 송수신 CSU|
+  else ([아니오])
+  endif
+repeat while (모의 종료 명령?) is ([아니오]) not ([예])
+stop
+@enduml

@@ -17,7 +17,9 @@
                                끼워 넣고(InsertFile KeepStyle 0) 끼운 문단 가운데 k 번째 그림 문단만 남긴다 — 그림 파일을 꺼내지
                                않는다(D-028). 그림 문단 스타일 04, 출처 캡션은 그대로 두고 캡션 문단 스타일 04(캡션 넣기로 들어가
                                입힘). 출처 캡션 제목 = 명세 캡션이어야 한다. 크기를 쓰면 출처 크기와 1mm 넘게 다를 때 경고.
-  표·그림 파일·작성 필요(>)·{{…}} 인용은 쓰지 않는다(명세 오류 — 이 도구에서는 실측하지 않았다).
+  ![캡션](그림.png "가로x세로") → 그림 파일(저장소 안 .png·.jpg·.jpeg·.bmp·.gif)을 그 자리에 넣고(InsertPicture, 문서에 포함)
+                               한/글 캡션 넣기로 캡션(P-053 — 작성기 write_doc 의 그림 넣기·캡션과 같은 호출을 캐럿 자리에서).
+  표·작성 필요(>)·{{…}} 인용은 쓰지 않는다(명세 오류 — 이 도구에서는 실측하지 않았다).
 실측 근거: PoC `tools/test_hwpx/insert_poc.py`(21.p052_insert_poc.bat, 10-23 22:53 — `logs/P-052_evidence/insert_poc_report.md`):
 DRM 대상에 DRM 출처 InsertFile·앞뒤 문단 그대로·캡션 자동 번호 다시 매김·기존 캡션 안으로 들어가 스타일 — 모두 가정대로.
 
@@ -38,8 +40,9 @@ import sys
 from pathlib import Path, PureWindowsPath
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
+from _paths import project_root  # noqa: E402
+ROOT = project_root(HERE)
 import write_doc as wd          # noqa: E402  (hwp_session·hwpx_api·hwpml_parse 경로도 잡는다)
 import hwp_session as hs        # noqa: E402
 import hwpx_api as api          # noqa: E402
@@ -49,6 +52,7 @@ import render_md as rm          # noqa: E402
 HWPX_FIG = re.compile(r"^hwpx:([^)\"#]+)#(\d{1,3})$")          # 경로에 '#' 없음 — 브리지 검사와 같은 해석(검토 D1-06)
 HEADING_STYLE = wd.profiles.heading_pattern(wd.STYLES)  # default preset; helpers accept overrides
 SIZE_TOL_MM = 1.0
+IMG_EXT = (".png", ".jpg", ".jpeg", ".bmp", ".gif")      # 그림 파일 줄(P-053) — InsertPicture 로 넣는다
 MM = 283.465                    # HWPUNIT / mm
 
 
@@ -77,16 +81,23 @@ def parse_blocks(text):
         if h:
             blocks.append({"kind": "heading", "level": len(h.group(1)), "text": h.group(2).strip()})
         elif f:
+            if not f.group(1).strip():
+                raise SpecError("그림 캡션이 비었다: %r" % ln.strip())
+            size = [float(f.group(3)), float(f.group(4))] if f.group(3) else None
             g = HWPX_FIG.match(f.group(2).strip())
+            if not g and not f.group(2).strip().startswith("hwpx:"):       # 그림 파일(P-053) — 그 자리에서 InsertPicture
+                path = f.group(2).strip()
+                first = (PureWindowsPath(path).parts[:1] or ("",))[0].casefold()
+                if wd.outside(path) or Path(path).suffix.lower() not in IMG_EXT or first in ("bridge", ".git"):
+                    raise SpecError("그림 파일은 저장소 안 상대 경로 %s 여야 한다(bridge/·.git 밖): %r" % ("·".join(IMG_EXT), path))
+                blocks.append({"kind": "figure", "caption": f.group(1).strip(), "file": path, "size": size})
+                continue
             if not g:
-                raise SpecError("그림은 'hwpx:출처.hwpx#번호' 만 쓴다(그림 파일은 이 도구에서 쓰지 않는다): %r" % ln.strip())
+                raise SpecError("그림 출처 꼴이 틀렸다('hwpx:출처.hwpx#번호' — 경로에 '#' 없음): %r" % ln.strip())
             src = g.group(1).strip()
             first = (PureWindowsPath(src).parts[:1] or ("",))[0].casefold()
             if wd.outside(src) or Path(src).suffix.lower() not in (".hwpx", ".hwp") or first in ("bridge", ".git"):
                 raise SpecError("그림 출처는 저장소 안 상대 경로 .hwpx·.hwp 여야 한다(bridge/·.git 밖): %r" % src)
-            if not f.group(1).strip():
-                raise SpecError("그림 캡션이 비었다: %r" % ln.strip())
-            size = [float(f.group(3)), float(f.group(4))] if f.group(3) else None
             blocks.append({"kind": "figure", "caption": f.group(1).strip(), "src": src, "k": int(g.group(2)),
                            "size": size})
         elif re.match(r"^\s*[-*][ \t]+\S", ln):
@@ -99,7 +110,7 @@ def parse_blocks(text):
             blocks.append({"kind": "para", "text": ln.strip()})
     if not blocks:
         raise SpecError("넣을 블록이 없다")
-    if any(b["kind"] == "figure" and b["k"] < 1 for b in blocks):
+    if any(b["kind"] == "figure" and b.get("k", 1) < 1 for b in blocks):
         raise SpecError("그림 번호는 1부터다")
     for i, b in enumerate(blocks):                  # 실측한 배치만(PoC — 그림 바로 앞은 이번에 넣은 글자 문단, 검토 D1-05)
         if b["kind"] == "figure" and (i == 0 or blocks[i - 1]["kind"] == "figure"):
@@ -364,6 +375,24 @@ def restyle_caption(s, idx, root, style):
     return list(pos)
 
 
+def insert_picture_file(s, idx, b, styles):
+    """캐럿 문단(방금 만든 그림 문단)에 그림 파일을 넣고(문서에 포함, 크기 mm — 없으면 원래 크기) 한/글 캡션 넣기로 캡션을 단다
+    (write_doc.append_picture·attach_caption 과 같은 호출 — 다른 점은 문서 끝이 아니라 캐럿 자리, P-053). → 기록."""
+    anchor = wd.get_pos(s)
+    w, h = b.get("size") or (0, 0)
+    path = str(ROOT / b["file"])
+    ctrl = s.s.call("InsertPicture", lambda: s.hwp.InsertPicture(path, True, 1 if b.get("size") else 0, False, False,
+                                                                 0, w, h))
+    if ctrl is None:
+        raise api.EditFailed("그림 넣기 실패: %s" % b["file"])
+    cap = {"style": styles["caption"], "title": b["caption"]}
+    got = wd.attach_caption(s, idx, anchor, cap, True)
+    if anchor:
+        s.s.call("MovePos", s.hwp.MovePos, 0, anchor[1], 0)
+    end_of_para(s)
+    return {"file": b["file"], "anchor": list(anchor) if anchor else None, "caption_pos": got.get("pos")}
+
+
 def read_headings(s, rows, styles=None):
     return {i: wd.heading_string(s, i) for i, _ in heading_levels(rows, styles)}
 
@@ -373,7 +402,7 @@ def insert(s, target, blocks, before, out, log=print, styles=None, protection="p
     styles = dict(styles or wd.STYLES)
     if protection not in ("preserve", "required"):
         raise SpecError("protection must be preserve or required")
-    if any(b["kind"] == "figure" and hs.head_kind(ROOT / b["src"]) == "DOCURAY" for b in blocks):
+    if any(b["kind"] == "figure" and b.get("src") and hs.head_kind(ROOT / b["src"]) == "DOCURAY" for b in blocks):
         protection = "required"
     rec = {"target": str(target), "out": str(out), "before": before, "ok": False, "warnings": []}
     want = expected(blocks, styles)
@@ -409,6 +438,9 @@ def insert(s, target, blocks, before, out, log=print, styles=None, protection="p
                 new_para(s, idx, w[1], w[2])
                 continue
             new_para(s, idx, styles["figure"])
+            if b.get("file"):                                   # 그림 파일(P-053): 작성기 append_picture 와 같은 호출을 캐럿 자리에서
+                steps.append(insert_picture_file(s, idx, b, styles))
+                continue
             ab, _ = anchor_root(s.model(refresh=True), before, styles)
             ok = insert_file(s, ROOT / b["src"])
             aa, why = anchor_root(s.model(refresh=True), before, styles)
@@ -552,6 +584,7 @@ def build_parser():
     """명령줄 — 브리지(office-drm-bridge insert 연산)가 만드는 명령줄을 시험이 이 파서로 확인한다."""
     ap = argparse.ArgumentParser(description="이미 있는 문서의 정한 제목 앞에 블록 끼워 넣기 → 새 파일(.hwpx)")
     ap.add_argument("target")
+    ap.add_argument("--project-root", help="작업 프로젝트(기본: AI_PROJECT_ROOT 또는 실행 프로젝트)")
     ap.add_argument("--spec", required=True)
     ap.add_argument("--before", required=True)
     ap.add_argument("--out", required=True)
@@ -563,14 +596,18 @@ def build_parser():
 
 
 def main(argv=None):
+    global ROOT
     from _console import configure_console
     configure_console()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
     args = build_parser().parse_args(argv)
+    if args.project_root:
+        ROOT = project_root(HERE, explicit=args.project_root)
+        wd.ROOT = ROOT
     started = datetime.datetime.now()
-    target, out = Path(args.target).resolve(), Path(args.out).resolve()
-    report = Path(args.report) if args.report else out.with_name(out.stem + ".insert_report.md")
+    target, out = (ROOT / args.target).resolve(), (ROOT / args.out).resolve()
+    report = ROOT / args.report if args.report else out.with_name(out.stem + ".insert_report.md")
     rec = {"spec": args.spec, "target": str(target), "out": str(out), "before": args.before, "ok": False,
            "error": "실행 중 — 이 보고가 남았으면 끝나지 않았다(콘솔의 오류를 본다)"}
     write_report(rec, report, started)
@@ -583,7 +620,7 @@ def main(argv=None):
         if out.exists():
             raise SpecError("출력 파일이 이미 있다 — 덮어쓰지 않는다: %s" % out)
         try:
-            text = Path(args.spec).read_bytes().decode("utf-8-sig")
+            text = (ROOT / args.spec).read_bytes().decode("utf-8-sig")
         except (OSError, UnicodeDecodeError) as e:
             raise SpecError("명세를 읽지 못했다(UTF-8): %s" % e)
         blocks = parse_blocks(text)
@@ -592,8 +629,8 @@ def main(argv=None):
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise SpecError("프로파일을 읽지 못했다: %s" % exc) from exc
         for b in blocks:
-            if b["kind"] == "figure" and not (ROOT / b["src"]).is_file():
-                raise SpecError("그림 출처가 없다: %s" % b["src"])
+            if b["kind"] == "figure" and not (ROOT / (b.get("src") or b.get("file"))).is_file():
+                raise SpecError("그림 출처가 없다: %s" % (b.get("src") or b.get("file")))
         rec.pop("error")
         with api.HwpxSession(timeout=args.timeout, log=print) as s:
             rec = insert(s, target, blocks, args.before, out, log=print,

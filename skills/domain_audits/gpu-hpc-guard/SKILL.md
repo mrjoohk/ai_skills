@@ -1,8 +1,6 @@
 ---
 name: gpu-hpc-guard
 description: "Audits GPU/HPC memory footprint, complexity hotspots, and proposes chunking/streaming strategies for any compute-intensive workload."
-user-invocable: true
-allowed-tools: Read, Write
 ---
 
 # GPU/HPC Guard

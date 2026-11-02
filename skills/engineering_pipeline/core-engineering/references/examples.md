@@ -57,8 +57,10 @@
 ---
 
 ## Output Quality Checklist
-- [ ] All requirements have numeric acceptance criteria (Given/When/Then)
-- [ ] All I/O contracts specify type, unit, and shape
+- [ ] Requirements have observable acceptance criteria; quantitative goals use numeric thresholds, other goals use boolean, format or set criteria
+- [ ] I/O contracts specify type and applicable constraints; irrelevant unit/shape/range fields are N/A with a reason
 - [ ] All Assumptions are explicitly recorded
 - [ ] UF-ID and IF-ID linkage is clear
-- [ ] Evidence artifact paths are defined
+- [ ] Material acceptance/performance/accuracy claims cite relevant evidence; missing evidence and assumptions are explicit
+- [ ] Required predecessor artifacts are accepted before dependent work starts; independent work respects one writer per file and total runtime capacity
+- [ ] Existing mandatory project controls are preserved

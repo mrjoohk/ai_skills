@@ -15,6 +15,8 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
@@ -22,8 +24,40 @@ import bridge_core as core      # noqa: E402
 import bridge_worker as worker  # noqa: E402
 import bridge_client as client  # noqa: E402
 
-SCRIPTS = {"read": "/s/read_office_doc.py", "write": "/s/write_office_doc.py"}
+SCRIPTS = {"read": "/s/read_office_doc.py", "write": "/s/write_office_doc.py", "render": "/s/render_office_doc.py"}
 PY = "python"
+
+
+class TestSharedProjectRoot(unittest.TestCase):
+    def test_launcher_preserves_project_cwd(self):
+        launcher = Path(HERE).parent / "scripts" / "run_bridge_worker.bat"
+        text = launcher.read_text(encoding="utf-8")
+        self.assertNotIn("cd /d", text.lower())
+        self.assertIn('python "%~dp0bridge_worker.py" %*', text)
+        self.assertIn("AI_PROJECT_ROOT", text)
+
+    def test_launcher_is_ascii_and_switches_code_page_first(self):
+        """cmd 는 chcp 65001 앞에서 읽은 UTF-8 비ASCII 줄의 길이를 잘못 세어 다음 줄을 엉뚱한 자리에서 읽는다(P-102 — 주석 조각
+        'idge_worker.bat …' 을 명령으로 실행했다). 실행 bat 은 ASCII·CRLF 로 두고 chcp 를 @echo off 바로 다음에 둔다."""
+        launcher = Path(HERE).parent / "scripts" / "run_bridge_worker.bat"
+        raw = launcher.read_bytes()
+        self.assertTrue(all(b < 128 for b in raw), "run_bridge_worker.bat 에 ASCII 가 아닌 글자가 있다")
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"), "run_bridge_worker.bat 줄 끝이 CRLF 가 아니다")
+        lines = [l.strip().lower() for l in raw.decode("ascii").splitlines() if l.strip()]
+        self.assertEqual(lines[:2], ["@echo off", "chcp 65001 >nul"])
+
+    def test_git_root_precedes_scoped_guidance_and_env_overrides(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / ".git").mkdir()
+            nested = root / "src"
+            nested.mkdir()
+            (nested / "AGENTS.md").write_text("scoped rules")
+            with mock.patch.object(Path, "cwd", return_value=nested), mock.patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(core.project_root(), str(root.resolve()))
+                with mock.patch.dict(os.environ, {"AI_PROJECT_ROOT": str(nested)}):
+                    self.assertEqual(core.project_root(), str(nested.resolve()))
+                    self.assertEqual(core.project_root(root), str(root.resolve()))
 
 
 def make_root():
@@ -58,6 +92,13 @@ class FakeRunner:
             out += "보호 확인: [보호됨] DocuRay 컨테이너\nDONE\n"
         if "--dump" in opts:
             out += "평문 덤프: %s\nDONE\n" % opts["--dump"]
+        if "--out-dir" in opts and self.rc == 0:               # render: 새 폴더에 그림·목록
+            os.makedirs(opts["--out-dir"])
+            with open(os.path.join(opts["--out-dir"], "slide_001.png"), "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\nfake")
+            with open(os.path.join(opts["--out-dir"], "render.json"), "w", encoding="utf-8") as f:
+                f.write("{}")
+            out += "저장 완료: 그림 1개 (PNG 1개) → %s\nDONE\n" % opts["--out-dir"]
         if self.rc:
             out += "FAILED: 가짜 오류\n"
         return (self.rc, self.text or out)
@@ -181,6 +222,43 @@ class TestNormal(Base):
         self.assertIn("FAILED", res["stdout_tail"])
 
 
+class TestRender(Base):
+    """render(v1.5): 슬라이드·쪽·차트를 평문 그림으로 — 기본은 quarantine/<id>_render/."""
+    def test_default_goes_to_quarantine(self):
+        res, rn = self.run_req(req("render", "reference/deck.pptx"))
+        self.assertEqual(res["status"], "ok")
+        cmd = rn.calls[0]
+        self.assertEqual(cmd[1], SCRIPTS["render"])
+        od = [c for c in cmd if c.startswith("--out-dir=")][0][len("--out-dir="):]
+        self.assertEqual(os.path.normcase(od), os.path.normcase(
+            os.path.join(self.root, "bridge", "quarantine", "261016_120000_ab12_render")))
+        self.assertTrue(any(c.startswith("--log=") and "outbox" in c for c in cmd))
+        paths = [o["path"] for o in res["outputs"]]
+        self.assertIn("bridge/quarantine/261016_120000_ab12_render/slide_001.png", paths)
+        self.assertIn("bridge/quarantine/261016_120000_ab12_render/render.json", paths)
+        self.assertTrue(res["plaintext_outputs"])
+        self.assertNotIn("SECRET-BODY", json.dumps(res, ensure_ascii=False))
+
+    def test_out_dir_pages_width(self):
+        res, rn = self.run_req(req("render", "reference/tpl.docx",
+                                   {"out_dir": "review_docs/pics", "pages": "1,3-5", "width": 1200}))
+        self.assertEqual(res["status"], "ok")
+        cmd = rn.calls[0]
+        self.assertIn("--pages=1,3-5", cmd)
+        self.assertIn("--width=1200", cmd)
+        self.assertIn("review_docs/pics/slide_001.png", [o["path"] for o in res["outputs"]])
+
+    def test_purge_removes_render_folder(self):
+        self.run_req(req("render", "reference/deck.pptx"))
+        res, _ = self.run_req(req("purge", None, {"target_id": "261016_120000_ab12"}, rid="261016_120002_ef56"))
+        self.assertIn("bridge/quarantine/261016_120000_ab12_render", res["removed"])
+        self.assertFalse(os.path.exists(os.path.join(self.root, "bridge", "quarantine", "261016_120000_ab12_render")))
+
+    def test_failure_is_error(self):
+        res, _ = self.run_req(req("render", "reference/deck.pptx"), FakeRunner(rc=1))
+        self.assertEqual(res["status"], "error")
+
+
 class TestNegative(Base):
     """통제 C1~C6: 거부되어야 하는 요청."""
     def rejects(self, r, name_id=None, contains=None):
@@ -272,6 +350,27 @@ class TestNegative(Base):
         self.rejects(req("protect", src, {"out": "review_docs/plain.xlsx"}), contains="원본")
         open(os.path.join(self.root, "output_docs", "taken.xlsx"), "wb").write(b"x")
         self.rejects(req("protect", src, {"out": "output_docs/taken.xlsx"}), contains="이미 있다")
+
+    def test_render_rules(self):
+        bad = (({"pages": "1, 3"}, "pages"), ({"pages": "a"}, "pages"), ({"pages": "1;2"}, "pages"),
+               ({"width": 100}, "width"), ({"width": 5000}, "width"), ({"width": "800"}, "width"),
+               ({"out_dir": "reference/pics"}, "out_dir"), ({"out_dir": "output_docs"}, "out_dir"),
+               ({"out_dir": "output_docs/../reference/x"}, "out_dir"), ({"out_dir": "output_docs/a/b"}, "out_dir"),
+               ({"format": "jpg"}, "format"))
+        for args, word in bad:
+            with self.assertRaises(core.Reject, msg=str(args)) as cm:
+                self.validate(req("render", "reference/deck.pptx", args))
+            self.assertIn(word, str(cm.exception))
+        os.makedirs(os.path.join(self.root, "output_docs", "old"))
+        with self.assertRaises(core.Reject):
+            self.validate(req("render", "reference/deck.pptx", {"out_dir": "output_docs/old"}))
+        os.makedirs(os.path.join(self.root, "bridge", "quarantine", "261016_120000_ab12_render"))
+        with self.assertRaises(core.Reject):
+            self.validate(req("render", "reference/deck.pptx"))
+        with open(os.path.join(self.root, "reference", "doc.hwpx"), "wb") as fh:
+            fh.write(b"PK\x03\x04fake")
+        with self.assertRaises(core.Reject):                  # 한/글은 images·figpack 을 쓴다
+            self.validate(req("render", "reference/doc.hwpx"))
 
     def test_purge_rules(self):
         self.rejects(req("purge", "reference/doc.xlsx", {"target_id": "261016_120000_ab12"}), contains="path")
@@ -442,6 +541,10 @@ class TestMutations(unittest.TestCase):
                 runner = runner or FakeRunner()
                 return mod.handle_request(self.root, raw(r), r["id"], PY, SCRIPTS, runner, confirm), runner
         self.assertFalse(self.run_case(T, "test_log_and_dump_paths_are_distinct"))
+
+    def test_M10_render_pages_format(self):
+        import re
+        self.mutate("PAGES_RE", re.compile(r".*"), TestNegative, "test_render_rules")
 
     def test_M8_signature_check(self):
         self.mutate("drm_signature", lambda p: True, TestNegative, "test_unprotected_output_is_error")

@@ -114,7 +114,7 @@
 
 ## Quality Checklist (before handing off to if-designer)
 
-- [x] All REQs have numeric thresholds in Given/When/Then
+- [x] All REQs have observable results in Given/When/Then (numeric bounds for these quantitative examples)
 - [x] All I/O types have type + unit + range
 - [x] All assumptions are listed as `Unvalidated` in assumptions_and_constraints.md
 - [x] REQ IDs are sequential and unique

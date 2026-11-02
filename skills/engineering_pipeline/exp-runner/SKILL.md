@@ -11,8 +11,6 @@ description: >
   or when evaluation_plan.md exists but no experiment results/runs.yaml exist yet.
   Also trigger before eval-runner when the user asks to compare models but no
   result data has been produced.
-user-invocable: true
-allowed-tools: Read, Write, Bash
 ---
 
 # Exp-Runner — Experiment Execution & Provenance

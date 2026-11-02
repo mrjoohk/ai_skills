@@ -1334,6 +1334,21 @@ class TestTableStyle(Base):
         f.after_table_para = True                              # 실측 F-100: 표 뒤 빈 문단(다음 항목은 거기에)
         return f
 
+    def test_merged_cell_border_again(self):                                       # P-078 — 합친 칸은 첫 칸 테두리를 이어받는다
+        spec = TS_SPEC.replace("| 식별자 | 장비명 | 비고 |", "| 식별자 | 장비명 | << |").replace(
+            "| TCS | 시험운용 통제 시스템 |", "| ^^ | 시험운용 통제 시스템 |")
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual(r["check"]["table_format"], [])
+        got = {tuple(m["at"]): m.get("border") for m in r["objects"][1]["merges"]}
+        self.assertEqual(got, {(1, 0, 2): True, (0, 1, 2): True})               # 아래 변 굵게·오른쪽 변 굵게 다시 입힘
+        cells = self.doc_tables()[1]["cells"]
+        self.assertEqual((cells[(1, 0)]["B"], cells[(0, 1)]["R"]), (wd.ts.line_text(K), wd.ts.line_text(K)))
+        orig = wd.merge_down                                                       # 다시 입히지 않으면 대조가 잡는다(경고)
+        with mock.patch.object(wd, "merge_down", lambda s, r0, c0, n, down=True, border=None: orig(s, r0, c0, n, down)):
+            r = self.run_write(self.plain(), spec.replace("out/doc.hwpx", "out/doc2.hwpx"))
+        self.assertIn(("B", [1, 0]), [(b["what"], b["at"]) for b in r["check"]["table_format"]])
+
     def test_applied_and_checked(self):
         r = self.run_write(self.plain(), TS_SPEC)
         self.assertTrue(r["ok"], r.get("error"))
@@ -2853,7 +2868,8 @@ class TestFakeWrite(unittest.TestCase):
                                                                            None if label == kind else newnum)
 
         def drop(pred):                                # 계획에서 항목을 빼는 작성기
-            return lambda blocks, styles, pictures=False: [x for x in plan0(blocks, styles, pictures) if not pred(x, pictures)]
+            return lambda blocks, styles, pictures=False, layout=None: [x for x in plan0(blocks, styles, pictures, layout)
+                                                                        if not pred(x, pictures)]
         lit = self.HEAD + self.BODY + "목록은 표 1 과 같다.\n"
         cases = [
             ("text_checks_clean", "pictures=True", lit, []),
@@ -3042,3 +3058,396 @@ class TestFakeWrite(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+LAYOUT_ON = {"section_gap": True, "table_float": True, "table_header_row": True, "table_caption_required": True,
+             "figure_heading_keep": True}
+LAYOUT_SPEC = """# 쪽 배치 명세
+```json
+{"template": "tpl/common.hwpx", "out": "out/doc.hwpx", "table_style": "tpl/table_style.json", "layout": %s,
+ "keys": {"{{문서명}}": "사용자지침서", "{{문서영문명}}": "Software User Manual", "{{과제명}}": "시험 과제"}}
+```
+# 개요
+## 가 절
+가 절 내용.
+## 나 절
+표: 소프트웨어 목록
+| 이름 | 버전 |
+|---|---|
+| 가 | 1.0 |
+| 나 | 2.0 |
+## 다 절
+### 다 항
+![화면](img/a.png "60x40")
+## 라 절
+끝 문단.
+"""
+
+
+class TestLayout(Base):
+    """공통 템플릿 쪽 배치(P-066·P-068, drmHWP D-069): 절 사이 빈 줄, 표 쪽 나눔·배치(글자처럼 끔·셀 단위·제목 줄 반복·1행 제목
+    셀), 모든 표 캡션, 그림 앞 제목 '다음 문단과 함께'. 가짜 한/글은 조판(쪽)을 흉내 내지 않는다 — 문서 구조·속성만."""
+
+    def setUp(self):
+        super().setUp()
+        import json
+        (self.tmp / "tpl" / "table_style.json").write_text(json.dumps(table_style_file(), ensure_ascii=False),
+                                                          encoding="utf-8")
+        (self.tmp / "img").mkdir()
+        (self.tmp / "img" / "a.png").write_bytes(b"\x89PNG")
+
+    def plain(self, **kw):
+        f = FakeHwp(docs={"common.hwpx": template_hwpml()})
+        f.strict_block = True
+        f.after_table_para = True                              # 실측 F-100: 표 뒤 빈 문단
+        for k, v in kw.items():                                # 음성 대조 손잡이(keep_fail·float_ignore)
+            setattr(f, k, v)
+        return f
+
+    def spec(self, **change):
+        import json
+        return LAYOUT_SPEC % json.dumps(dict(LAYOUT_ON, **change))
+
+    def roots(self):
+        """본문 첫 장 제목 뒤 최상위 문단 (종류, 글자, 문단 모양 KeepWithNext)."""
+        import xml.etree.ElementTree as ET
+        x, _ = wd.hp.clean(self.f.docs["doc.hwpx"])
+        root = ET.fromstring(wd.re.sub("^﻿?\\s*<\\?xml[^>]*\\?>", "", x, count=1))
+        keep = {ps.get("Id"): ps.get("KeepWithNext") for ps in root.iter("PARASHAPE")}
+        def text(p):
+            return "".join((c.text or "") + "".join(wd.hp.INLINE_CHARS.get(e.tag, "") + (e.tail or "") for e in c)
+                           for t in p.findall("TEXT") for c in t.findall("CHAR")).replace("\u00a0", " ")
+        out = [(wd.hp.root_kind(p), text(p), keep.get(p.get("ParaShape")))
+               for sec in root.find("BODY").findall("SECTION") for p in sec.findall("P")]
+        return out[5:]
+
+    def test_all_on(self):
+        r = self.run_write(self.plain(), self.spec())
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual(r["plan"]["gaps"], 3)                                  # 나·다·라 절 앞(가 절은 '개요' 바로 뒤라 없음)
+        self.assertEqual(r["plan"]["keep_next"], 1)
+        self.assertEqual(r["check"]["layout_mismatch"], [])
+        self.assertEqual(r["check"]["page_layout"]["keep_mismatch"], [])
+        self.assertEqual(r["check"]["empty_after_object"], [])                  # 표 뒤 한/글 빈 문단 = 빈 줄(두 줄 아님)
+        self.assertEqual([k for k, _, _ in self.roots()],                        # 배치 표 뒤 빈 줄 문단은 넣지 않는다 —
+                         ["text", "text", "text", "empty", "text", "table", "text", "text", "object", "empty",
+                          "text", "text"])                                            # 표가 든 문단 줄이 빈 줄(P-074 B1)
+        self.assertEqual(r["check"]["page_layout"]["gaps_dropped"], 1)
+        self.assertEqual([t for k, t, kw in self.roots() if kw == "true"], ["다 항"])   # 그림 바로 앞 제목만
+        self.assertEqual((r["check"]["table_format"], r["check"]["table_format_failed"]), ([], []))
+        tbl = next(x for x in wd.ts.load(self.f.docs["doc.hwpx"])[2] if x[0].startswith("s1."))[1]
+        pos = tbl.find("SHAPEOBJECT/POSITION")
+        self.assertEqual((tbl.get("PageBreak"), tbl.get("RepeatHeader"), tbl.find("SHAPEOBJECT").get("TextWrap"),
+                          pos.get("TreatAsChar"), pos.get("HorzRelTo"), pos.get("HorzAlign"), pos.get("FlowWithText")),
+                         ("Cell", "true", "TopAndBottom", "false", "Para", "Center", "true"))
+        self.assertEqual([c.get("Header") for c in tbl.findall("ROW")[0].findall("CELL")], ["true", "true"])
+        self.assertEqual({c.get("Header") for row in tbl.findall("ROW")[1:] for c in row.findall("CELL")}, {None})
+        self.assertEqual(r["check"]["captions"]["mismatch"], [])
+        self.assertEqual(r["objects"][0]["format"]["done"]["float"], True)
+
+    def test_off_keeps_old_layout(self):
+        """layout 이 모두 꺼지면 예전과 같다 — 빈 줄 없음, 표는 글자처럼(속성 넣기 없음), 제목 셀은 서식 파일대로."""
+        r = self.run_write(self.plain(), self.spec(**{k: False for k in LAYOUT_ON}))
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual((r["plan"]["gaps"], r["plan"]["keep_next"]), (0, 0))
+        self.assertNotIn("empty", [k for k, _, _ in self.roots()])
+        self.assertNotIn("float", r["objects"][0]["format"]["done"])
+        self.assertFalse([c for c in self.f.log if c[:2] == ("TableProperty", "float")])
+
+    def test_caption_required(self):
+        bad = self.spec().replace("표: 소프트웨어 목록\n", "")
+        with self.assertRaises(wd.SpecError) as e:
+            self.run_write(self.plain(), bad)
+        self.assertIn("캡션 없는 표 1개", str(e.exception))
+        self.assertTrue(self.run_write(self.plain(), self.spec(table_caption_required=False, table_float=False).replace(
+            "표: 소프트웨어 목록\n", ""))["ok"])
+
+    def test_float_not_applied_warns(self):
+        """음성 대조: 한/글이 표 쪽 나눔·배치를 받지 않으면 쓴 뒤 대조가 칸마다 알린다(경고 — 다른 표 서식과 같게)."""
+        r = self.run_write(self.plain(float_ignore=True), self.spec())
+        whats = {b["what"] for b in r["check"]["table_format"]}
+        self.assertIn("쪽 나눔·배치 PageBreak", whats)
+        self.assertIn("쪽 나눔·배치 TreatAsChar", whats)
+        self.assertTrue(any(w.startswith("표 서식이 계획과 다른 칸") for w in r["warnings"]))
+
+    def test_keep_failure_and_sabotage(self):
+        r = self.run_write(self.plain(keep_fail=True), self.spec())
+        self.assertTrue(r["ok"], r.get("error"))                                # 넣지 못했다 — 경고하고 저장
+        self.assertEqual(len(r["check"]["page_layout"]["keep_failed"]), 1)
+        self.assertTrue(any("다음 문단과 함께'를 넣지 못했다" in w for w in r["warnings"]))
+        orig = wd.para_keep_next
+        wd.para_keep_next = lambda s: True                                     # 넣었다는데 문서에 없다 — 저장 안 함
+        try:
+            r = self.run_write(self.plain(), self.spec())
+        finally:
+            wd.para_keep_next = orig
+        self.assertFalse(r["ok"])
+        self.assertIn("다음 문단과 함께'가 문서에 없다", r["error"])
+
+    def test_profile_by_template_hash(self):
+        """명세에 layout·profile 이 없으면 템플릿 해시가 같은 설치 프로파일의 layout(공통 템플릿 프로파일 — P-068)."""
+        import hashlib
+        import json
+        d = self.tmp / "document_templates" / "my-common"
+        d.mkdir(parents=True)
+        (d / "profile.json").write_text(json.dumps({
+            "id": "my-common", "template": "x.hwpx", "styles": dict(wd.STYLES),
+            "template_sha256": hashlib.sha256(self.tpl.read_bytes()).hexdigest(), "layout": LAYOUT_ON}), encoding="utf-8")
+        spec = self.spec().replace('"layout": %s,' % json.dumps(LAYOUT_ON), "")
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual((r["layout"]["_profile"], r["plan"]["gaps"]), ("my-common", 3))
+        with self.assertRaises(wd.SpecError):                                  # 프로파일 layout 칸 오류도 명세 오류
+            (d / "profile.json").write_text(json.dumps({
+                "id": "my-common", "template": "x.hwpx", "styles": dict(wd.STYLES),
+                "template_sha256": hashlib.sha256(self.tpl.read_bytes()).hexdigest(), "layout": {"gap": True}}),
+                encoding="utf-8")
+            wd.layout_for({"template": "tpl/common.hwpx"})
+
+    def test_spec_layout_checked(self):
+        for bad in ('"layout": {"gap": true},', '"layout": {"section_gap": 1},', '"layout": [1],'):
+            with self.assertRaises(wd.SpecError):
+                wd.parse_spec(self.spec().replace('"layout": %s,' % __import__("json").dumps(LAYOUT_ON), bad))
+
+    def test_plan_gap_rules(self):
+        styles = wd.STYLES
+        blocks = wd.parse_spec(self.spec())[1]
+        items = wd.plan(blocks, styles, pictures=False, layout=LAYOUT_ON)
+        kinds = ["gap" if x.get("gap") else "H%d" % x["heading"] if x.get("heading") else x["type"] for x in items]
+        self.assertEqual(kinds, ["H2", "para", "gap", "H2", "table", "gap", "H2", "H3", "para", "para", "gap", "H2", "para"])
+        self.assertFalse(any(x.get("keep_next") for x in items))               # 그림 없이(메모 + 캡션 글자)면 붙일 그림이 없다
+        blocks = wd.parse_spec(self.spec().replace("가 절 내용.\n", "> 메모\n"))[1]
+        self.assertEqual(sum(1 for x in wd.plan(blocks, styles, layout=LAYOUT_ON) if x.get("gap")), 3)   # 메모도 내용
+
+    def test_layout_check_double_blank(self):
+        """빈 줄 자리에 빈 문단이 둘이면(표 뒤 한/글 빈 문단을 빈 줄로 쓰지 못함) 배치가 어긋난다."""
+        items = [{"type": "table"}, {"type": "para", "gap": True}, {"type": "para"}]
+        roots = [{"id": "s1.p0", "kind": "text"}, {"id": "s1.p1", "kind": "table"}, {"id": "s1.p2", "kind": "empty"},
+                 {"id": "s1.p3", "kind": "text"}]
+        self.assertEqual(wd.layout_check({"roots": roots}, 0, items)[0], [])
+        roots.insert(3, {"id": "s1.p9", "kind": "empty"})
+        self.assertTrue(wd.layout_check({"roots": roots}, 0, items)[0])
+        items2 = [{"type": "table"}, {"type": "para"}]                          # 빈 줄이 없으면 한/글 빈 문단은 허용(예전대로)
+        bad, tol, _ = wd.layout_check({"roots": [roots[0], roots[1], roots[2], roots[4]]}, 0, items2)
+        self.assertEqual((bad, tol), ([], ["s1.p2"]))
+
+    def test_float_tables_get_no_newnum(self):
+        """배치 표에는 '새 번호로 시작'을 넣지 않는다(P-070 실측 — 표 뒤에 놓여 다음 표 번호를 되돌림). 그림 새 번호는 그대로."""
+        r = self.run_write(self.plain(), self.spec())
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertFalse([c for c in self.f.log if c[:2] == ("NewNumber", "Table")])
+        self.assertEqual([o["type"] for o in r["objects"] if o.get("newnum")], ["picture"])
+        blocks = wd.parse_spec(self.spec())[1]
+        caps = [x["cap"] for x in wd.plan(blocks, wd.STYLES, layout=LAYOUT_ON) if x["type"] == "table"]
+        self.assertEqual([c["newnum"] for c in caps], [None])
+        no_req = dict(LAYOUT_ON, table_caption_required=False)                   # 배치 표 + 캡션 없는 표 = 명세 오류
+        with self.assertRaises(wd.SpecError) as e:
+            wd.plan(wd.parse_spec(self.spec().replace("표: 소프트웨어 목록\n", ""))[1], wd.STYLES, layout=no_req)
+        self.assertIn("table_float", str(e.exception))
+
+    def test_newnum_after_object_is_next_objects(self):
+        """개체 뒤 새 번호는 그 개체 몫이 아니다 — 배치 표·배치 그림도(P-070: P-068 의 가정을 되돌림)."""
+        x = template_hwpml()
+        t = '<TABLE ColCount="1" RowCount="1"><SHAPEOBJECT><POSITION TreatAsChar="false"/></SHAPEOBJECT></TABLE>'
+        p = '<P ParaShape="0" Style="0"><TEXT CharShape="0">%s<NEWNUM Number="1" NumberType="Table"/></TEXT></P>' % t
+        q = '<P ParaShape="0" Style="0"><TEXT CharShape="0">%s</TEXT></P>' % t
+        got = wd.written_captions(x.replace("</SECTION></BODY>", p + q + "</SECTION></BODY>"), 5)
+        self.assertEqual([c["newnum"] for c in got], [[], []])
+
+    def test_keep_by_position_not_text(self):
+        """같은 제목 글자가 둘이거나 본문 문단 글자가 제목과 같아도 그림 앞 제목만 본다(검토 P-068 1 — 글자로 찾던 판은 저장 거절)."""
+        spec = self.spec().replace("## 가 절\n가 절 내용.\n", "## 가 절\n### 다 항\n다 항\n")
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual(r["plan"]["keep_next"], 1)
+        self.assertEqual([t for k, t, kw in self.roots() if kw == "true"], ["다 항"])
+        self.assertEqual([t for k, t, kw in self.roots() if t == "다 항"], ["다 항"] * 3)
+
+    def test_keep_failed_does_not_hide_silent_miss(self):
+        """한 곳은 COM 실패(경고), 다른 곳은 넣었다는데 없음 — 없음은 여전히 저장 거절(검토 P-068 2)."""
+        spec = self.spec().replace("## 라 절\n", "## 라 절\n### 라 항\n![둘째 화면](img/a.png \"60x40\")\n")
+        orig, calls = wd.para_keep_next, []
+
+        def keep(s):
+            calls.append(1)
+            return "fake COM 실패" if len(calls) == 1 else True        # 둘째는 넣지 않고 True
+        wd.para_keep_next = keep
+        try:
+            r = self.run_write(self.plain(), spec)
+        finally:
+            wd.para_keep_next = orig
+        self.assertFalse(r["ok"])
+        self.assertIn("라 항", r["error"])
+        self.assertEqual(len(r["check"]["page_layout"]["keep_failed"]), 1)
+
+    def test_placeholder_keeps_heading_memo(self):
+        """그림 파일이 없으면 제목 → 메모 → 자리 표시 그림 — 제목·메모 모두 '다음 문단과 함께'(검토 P-068 3)."""
+        spec = self.spec().replace("img/a.png", "img/없는.png")
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual(r["plan"]["keep_next"], 2)
+        self.assertEqual([t for k, t, kw in self.roots() if kw == "true"][0], "다 항")
+
+    def test_float_off_after_three_failures(self):
+        """쪽 나눔·배치가 표 셋에서 실패하면 나머지 표에서 끈다(다른 표 서식 종류와 같게)."""
+        more = "".join("표: 추가 %d\n| a | b |\n|---|---|\n| %d | x |\n" % (i, i) for i in range(4))
+        spec = self.spec().replace("끝 문단.\n", "끝 문단.\n" + more)
+        r = self.run_write(self.plain(fail_actions={"TablePropertyDialog"}), spec)
+        self.assertIn("쪽 나눔·배치", r["check"].get("table_format_off", {}))
+
+    def test_auto_profile_gives_styles_and_unreadable_warns(self):
+        """해시로 고른 프로파일이 스타일도 정한다(가짜 쓰기와 같게 — 검토 P-068 4). 읽지 못한 profile.json 은 경고."""
+        import hashlib
+        import json
+        d = self.tmp / "document_templates"
+        (d / "my-common").mkdir(parents=True)
+        (d / "broken").mkdir()
+        (d / "broken" / "profile.json").write_text("{깨짐", encoding="utf-8")
+        st = dict(wd.STYLES, para="03_본문_내용")
+        (d / "my-common" / "profile.json").write_text(json.dumps({
+            "id": "my-common", "template": "x.hwpx", "styles": st,
+            "template_sha256": hashlib.sha256(self.tpl.read_bytes()).hexdigest(), "layout": LAYOUT_ON}), encoding="utf-8")
+        meta = {"template": "tpl/common.hwpx", "out": "out/d.hwpx"}
+        self.assertEqual(wd.styles_for(meta), st)
+        lay = wd.layout_for(meta)
+        self.assertEqual(lay["_profile"], "my-common")
+        self.assertEqual(len(lay["_skipped"]), 1)
+        spec = self.spec().replace('"layout": %s,' % json.dumps(LAYOUT_ON), "")
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertTrue(any(w.startswith("읽지 못한 프로파일") for w in r["warnings"]))
+
+    def test_fake_gate_expects_no_table_newnum_for_float(self):
+        """가짜 쓰기 판정(newnum_as_planned)도 배치 표에는 표 새 번호를 기대하지 않는다(P-071 — 브리지 관문이 막았던 곳)."""
+        import fake_write as fw
+        blocks = wd.parse_spec(self.spec())[1]
+        self.assertEqual(fw.want_newnums(blocks, True), [["TABLE", [["Table", "1"]]], ["PICTURE", [["Figure", "1"]]]])
+        self.assertEqual(fw.want_newnums(blocks, True, float_tables=True), [["PICTURE", [["Figure", "1"]]]])
+
+
+LAYOUT_ALL = dict(LAYOUT_ON, object_gap=True, table_keep=True)
+LONG_ROWS = "".join("| 긴%d | 칸 글자 %d — 여러 줄로 나뉠 만큼 긴 설명 글을 적어 둔다 %s |\n" % (i, i, "가나다라 " * 12) for i in range(40))
+
+
+class TestLayout2(Base):
+    """P-074 화면 확인 반영: 표·그림 뒤 빈 줄(object_gap — 배치 표 뒤는 넣지 않음), 짧은 표는 나누지 않는 글자처럼 취급 + 앞 문단
+    '다음 문단과 함께'(table_keep), 긴 표만 배치 표, 칸 글자 '^^' 세로 병합."""
+    plain, roots = TestLayout.plain, TestLayout.roots
+
+    def setUp(self):
+        super().setUp()
+        import json
+        (self.tmp / "tpl" / "table_style.json").write_text(json.dumps(table_style_file(), ensure_ascii=False),
+                                                          encoding="utf-8")
+        (self.tmp / "img").mkdir()
+        (self.tmp / "img" / "a.png").write_bytes(b"\x89PNG")
+
+    def spec(self, **change):
+        import json
+        return LAYOUT_SPEC % json.dumps(dict(LAYOUT_ALL, **change))
+
+    def table_el(self, k=0):
+        return [x for x in wd.ts.load(self.f.docs["doc.hwpx"])[2] if x[0].startswith("s1.")][k][1]
+
+    def test_short_table_stays_inline_with_keep(self):
+        r = self.run_write(self.plain(), self.spec())
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual(r["objects"][0]["format"]["done"]["float"], "short")
+        self.assertLess(r["objects"][0]["height_hu"], wd.SHORT_TABLE * 67179)
+        self.assertEqual([c for c in self.f.log if c[:2] == ("TableProperty", "float")],     # 글자처럼 취급을 명시(P-076:
+                         [("TableProperty", "float", ["TreatAsChar"])])                         # 앞 배치 표 속성을 이어받음)
+        self.assertEqual((r["check"]["table_format"], r["check"]["page_layout"]["tables_short"]), ([], 1))
+        kinds = [k for k, _, _ in self.roots()]                      # 짧은 표 뒤에는 빈 줄 문단(한/글 빈 문단을 그것으로)
+        self.assertEqual(kinds, ["text", "text", "text", "empty", "text", "table", "empty", "text", "text", "object",
+                                 "empty", "text", "text"])
+        self.assertEqual([t for k, t, kw in self.roots() if kw == "true"], ["나 절", "다 항"])   # 표 앞 제목·그림 앞 제목
+
+    def test_long_table_floats_and_drops_gap(self):
+        spec = self.spec().replace("| 가 | 1.0 |\n| 나 | 2.0 |\n", LONG_ROWS)
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertIs(r["objects"][0]["format"]["done"]["float"], True)
+        self.assertGreater(r["objects"][0]["height_hu"], wd.SHORT_TABLE * 67179)
+        self.assertEqual(r["check"]["page_layout"]["gaps_dropped"], 1)
+        self.assertEqual(self.table_el().get("PageBreak"), "Cell")
+        self.assertEqual(r["check"]["layout_mismatch"], [])
+
+    def test_object_gap_after_picture_before_text(self):
+        spec = self.spec().replace("## 라 절\n끝 문단.\n", "그림 설명 문단.\n## 라 절\n끝 문단.\n")
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        kinds = [(k, t) for k, t, _ in self.roots()]
+        i = [k for k, _ in kinds].index("object")
+        self.assertEqual(kinds[i + 1:i + 4], [("empty", ""), ("text", "그림 설명 문단."), ("empty", "")])
+        items = wd.plan(wd.parse_spec(spec)[1], wd.STYLES, pictures=True, layout=LAYOUT_ALL)
+        self.assertFalse(any(a.get("gap") and b.get("gap") for a, b in zip(items, items[1:])))   # 빈 줄 둘 이어지지 않음
+
+    def test_merge_cells(self):
+        tbl = ("표: 작성 범위\n| CSC | CSU |\n|---|---|\n| 가 CSC | 1 CSU |\n| ^^ | 2 CSU |\n| 나 CSC | 3 CSU |\n"
+               "| ^^ | 4 CSU |\n| ^^ | 5 CSU |\n| 다 CSC | 6 CSU |\n")
+        spec = self.spec().replace("표: 소프트웨어 목록\n| 이름 | 버전 |\n|---|---|\n| 가 | 1.0 |\n| 나 | 2.0 |\n", tbl)
+        blk = [b for b in wd.parse_spec(spec)[1] if b["kind"] == "table"][0]
+        self.assertEqual(blk["merges"], [[1, 0, 2], [3, 0, 3]])
+        self.assertEqual([row[0] for row in blk["rows"]], ["CSC", "가 CSC", "", "나 CSC", "", "", "다 CSC"])
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual([m["at"] for m in r["objects"][0]["merges"]], [[3, 0, 3], [1, 0, 2]])   # 아래 묶음부터
+        spans = {(c.get("RowAddr"), c.get("ColAddr")): c.get("RowSpan") for c in self.table_el().iter("CELL")}
+        self.assertEqual((spans[("1", "0")], spans[("3", "0")], ("2", "0") in spans, ("4", "0") in spans), ("2", "3", False, False))
+        self.assertEqual(r["plan"]["merges"], 2)
+        r = self.run_write(self.plain(merge_ignore=True), spec.replace("out/doc.hwpx", "out/doc2.hwpx"))   # 합치기가 안 들음
+        self.assertFalse(r["ok"])
+        self.assertIn("칸 병합이 명세와 다르다(2곳)", r["error"])
+        self.assertIn("'세로 병합'", r["error"])
+
+    def test_merged_cells_centered(self):                                         # P-078 M2b — 합친 칸 글자 가운데
+        tbl = ("표: 작성 범위\n| CSC | CSU |\n|---|---|\n| 가 CSC | 1 CSU |\n| ^^ | 2 CSU |\n| 나 CSC | 3 CSU |\n")
+        spec = self.spec().replace("표: 소프트웨어 목록\n| 이름 | 버전 |\n|---|---|\n| 가 | 1.0 |\n| 나 | 2.0 |\n", tbl)
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        root = wd.ts.load(self.f.docs["doc.hwpx"])[0]
+        align = {p.get("Id"): p.get("Align") for p in root.iter("PARASHAPE")}
+        cells = {(c.get("RowAddr"), c.get("ColAddr")): c for c in self.table_el().iter("CELL")}
+        got = lambda k: align.get(cells[k].find("PARALIST/P").get("ParaShape"))   # noqa: E731
+        self.assertEqual((got(("1", "0")), got(("3", "0")) != "Center", got(("1", "1")) != "Center"), ("Center", True, True))
+        self.assertEqual(r["check"]["table_format"], [])
+        r = self.run_write(self.plain(cell_align_ignore=True), spec.replace("out/doc.hwpx", "out/doc2.hwpx"))
+        self.assertTrue(r["ok"], r.get("error"))                                   # 정렬은 서식 — 경고(저장은 함)
+        self.assertEqual([(b["at"], b["what"]) for b in r["check"]["table_format"]], [([1, 0], "병합 칸 가운데")])
+
+    def test_header_merge_left(self):                                             # P-078 M3 — SUM 표 11 '구분'
+        tbl = ("표: 장비별 자원\n| 구성요소 | 구분 | << | 사양 |\n|---|---|---|---|\n| 장비 1 | 컴퓨터 | CPU | i9 |\n"
+               "| ^^ | ^^ | RAM | 32GB |\n| 장비 2 | 컴퓨터 | CPU | i7 |\n")
+        spec = self.spec().replace("표: 소프트웨어 목록\n| 이름 | 버전 |\n|---|---|\n| 가 | 1.0 |\n| 나 | 2.0 |\n", tbl)
+        blk = [b for b in wd.parse_spec(spec)[1] if b["kind"] == "table"][0]
+        self.assertEqual((blk["hmerges"], blk["merges"], blk["rows"][0]), ([[0, 1, 2]], [[1, 0, 2], [1, 1, 2]],
+                                                                            ["구성요소", "구분", "", "사양"]))
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual([m["at"] for m in r["objects"][0]["merges"]], [[1, 1, 2], [1, 0, 2], [0, 1, 2]])   # 세로 뒤 가로
+        self.assertEqual(r["objects"][0]["merges"][-1].get("dir"), "right")
+        cs = {(c.get("RowAddr"), c.get("ColAddr")): c.get("ColSpan") for c in self.table_el().iter("CELL")}
+        self.assertEqual((cs[("0", "1")], ("0", "2") in cs, cs[("1", "2")]), ("2", False, "1"))
+        self.assertEqual(r["plan"]["merges"], 3)
+        self.assertEqual(r["check"]["table_format"], [])
+        r = self.run_write(self.plain(merge_ignore=True), spec.replace("out/doc.hwpx", "out/doc2.hwpx"))
+        self.assertFalse(r["ok"])
+        self.assertIn("칸 병합이 명세와 다르다(3곳)", r["error"])                 # 세로 둘 + 가로 하나
+        self.assertIn("가로 병합", [b["what"] for b in r["check"]["table_format"]])
+
+    def test_merge_spec_errors(self):
+        for bad in ("| ^^ | b |\n|---|---|\n| x | y |\n", "| a | b |\n|---|---|\n| ^^ | y |\n",
+                    "| << | b |\n|---|---|\n| x | y |\n",                  # 맨 왼쪽 칸
+                    "| a | b |\n|---|---|\n| x | << |\n",                  # 본문 줄(제목 줄만)
+                    "| a | b |\n| x | << |\n"):                             # 제목 줄 없는 표
+            with self.assertRaises(wd.SpecError):
+                wd.parse_spec('```json\n{"template": "t.hwpx", "out": "o.hwpx"}\n```\n# 개요\n표: t\n' + bad)
+        b = [x for x in wd.parse_spec('```json\n{"template": "t.hwpx", "out": "o.hwpx"}\n```\n# 개요\n표: t\n'
+                                      '| a | b |\n| ^^ | y |\n')[1] if x["kind"] == "table"][0]
+        self.assertEqual(b["merges"], [[0, 0, 2]])                                # 제목 줄 없는 표는 첫 줄과도
+
+    def test_height_estimate(self):
+        self.assertEqual(wd.ts.table_height_hu([1, 2], [1000, 1000], 1000), int(1600 + 1000 + 3200 + 1000))
+        x = template_hwpml()
+        self.assertEqual(wd.ts.default_body_height(x, 1), 67179)
+        self.assertIsNone(wd.ts.default_body_height(x, 9))

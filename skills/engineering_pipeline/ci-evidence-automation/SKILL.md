@@ -1,8 +1,6 @@
 ---
 name: ci-evidence-automation
 description: "Automates CI checks, coverage gates, evidence packs, and regression reporting."
-user-invocable: true
-allowed-tools: Read, Write, Bash
 ---
 
 # CI Evidence Automation

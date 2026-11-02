@@ -25,6 +25,7 @@ SKILLS = os.path.abspath(os.path.join(HERE, "..", ".."))
 SCRIPTS = {
     "read": os.path.join(SKILLS, "doc-writer", "backends", "office-reader", "scripts", "read_office_doc.py"),
     "write": os.path.join(SKILLS, "doc-writer", "backends", "office-writer", "scripts", "write_office_doc.py"),
+    "render": os.path.join(SKILLS, "doc-writer", "backends", "office-reader", "scripts", "render_office_doc.py"),
     "hwpx": os.path.join(SKILLS, "doc-writer", "backends", "hwp", "scripts", "hwpx_drm.py"),
 }
 
@@ -104,7 +105,7 @@ class Beater(object):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="office-drm-bridge 워커")
-    ap.add_argument("--root", default=os.path.abspath(os.path.join(HERE, "..", "..", "..", "..")))
+    ap.add_argument("--root", help="작업 프로젝트(기본: AI_PROJECT_ROOT 또는 실행 프로젝트)")
     ap.add_argument("--confirm", action="store_true", help="요청마다 콘솔에서 y/N 을 묻는다")
     ap.add_argument("--poll", type=float, default=2.0)
     ap.add_argument("--retention-hours", type=float, default=24.0,
@@ -122,7 +123,7 @@ def main(argv=None):
                 signal.signal(getattr(signal, name), lambda *a: sys.exit(0))
             except (ValueError, OSError):
                 pass
-    root = os.path.abspath(opt.root)
+    root = core.project_root(opt.root)
     core.ensure_dirs(root)
     mode = "confirm" if opt.confirm else "auto"
     print("office-drm-bridge 워커 v%s | root=%s | 모드=%s" % (core.VERSION, root, mode))
@@ -131,14 +132,36 @@ def main(argv=None):
             import win32com.client  # noqa: F401
         except ImportError:
             print("경고: pywin32 가 없다 — python -m pip install pywin32 (없으면 읽기/쓰기 요청이 실패한다)")
-    for label, key in (("office-reader", "read"), ("office-writer", "write"), ("hwp", "hwpx")):
+    for label, key in (("office-reader", "read"), ("office-render", "render"), ("office-writer", "write"), ("hwp", "hwpx")):
         ok = os.path.isfile(SCRIPTS[key])
         print("  백엔드 %-18s %s" % (label, "있음" if ok else "없음 — 해당 연산은 실패한다"))
     print("  hwpx-drm 지문: %s" % core.tree_sha(os.path.dirname(SCRIPTS["hwpx"])))
-    for op, script in (("insert", core.INSERT_SCRIPT), ("figpack", core.FIGPACK_SCRIPT)):
-        tool = os.path.join(root, *script)
+    for op, script in (("insert", core.INSERT_SCRIPT), ("figpack", core.FIGPACK_SCRIPT), ("write", core.WRITE_SCRIPT)):
+        tool = os.path.join(core.SKILLS_DIR, *script)
         print("  백엔드 %-18s %s" % ("%s(doc-writer)" % op, ("있음 · 지문 %s" % core.tree_sha(os.path.dirname(tool)))
                                     if os.path.isfile(tool) else "없음 — %s 연산은 거절된다" % op))
+    try:
+        core.check_tool(root, core.WRITE_SCRIPT, "write")
+        print("  작성 도구 지문(insert_pin.json): 같음")
+    except core.Reject as e:
+        print("  작성 도구 확인: %s" % e)
+    sdd = os.path.join(core.SKILLS_DIR, *core.SDD_SCRIPT)
+    if os.path.isfile(sdd):                                  # SDD 4·5장 그림(sdd-uml 스킬) — 설치돼 있을 때만
+        try:
+            core.check_tool(root, core.SDD_SCRIPT, "sdd")
+            print("  백엔드 %-18s 있음 · 지문 같음" % "sdd(sdd-uml)")
+        except core.Reject as e:
+            print("  백엔드 %-18s %s" % ("sdd(sdd-uml)", e))
+        bad = [k for k in core.SDD_ENV_BLOCK if os.environ.get(k)]
+        if bad:
+            print("  경고: %s 가 설정돼 있다 — sdd·icd 요청은 거절된다(팀 고정 그림이 아니다). 변수를 지우고 워커를 다시 켠다" % ", ".join(bad))
+    icd = os.path.join(core.SKILLS_DIR, *core.ICD_SCRIPT)
+    if os.path.isfile(icd):                                  # ICD 그림(icd-writer 스킬 — sdd-uml 엔진) — 설치돼 있을 때만
+        try:
+            core.check_tool(root, core.ICD_SCRIPT, "icd")
+            print("  백엔드 %-18s 있음 · 지문 같음" % "icd(icd-writer)")
+        except core.Reject as e:
+            print("  백엔드 %-18s %s" % ("icd(icd-writer)", e))
     print("  (한/글 요청은 Hwp.exe 가 떠 있으면 종료코드 2 로 거부된다 — 한/글을 닫아 둔다)")
     print("종료: Ctrl+C\n")
     confirm = console_confirm if opt.confirm else None

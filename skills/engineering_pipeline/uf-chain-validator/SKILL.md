@@ -1,8 +1,6 @@
 ---
 name: uf-chain-validator
 description: "Validates UF-chain integrity, I/O contracts, verification ownership completeness, and evidence linkage. Uses three separate gates: implementation/runtime, document-to-test-plan alignment, and evidence-pack completeness."
-user-invocable: true
-allowed-tools: Read, Write
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.
@@ -25,7 +23,8 @@ not whether every UF has a standalone test.
 > 두 파이프라인이 섞인 프로젝트에서는 둘 다 실행할 수 있다 (관점이 다름: 3-Gate vs 3-렌즈).
 
 ## Inputs
-- Path(s) to UF definition files (e.g., `rd/uf.md`, `rd/uf_split/uf_if*.md` — design artifacts live under `rd/` by the new-project design-folder convention; check `rd/` first, then project root for legacy layouts)
+- The single canonical UF definition file (`rd/uf.md`, or the existing project-root/user-selected location). Design artifacts live under `rd/` by the new-project convention; never move an existing canonical source to match it.
+- Optional generated `uf_split/` views beside that canonical source, only when requested or required by the project. They are read-only navigation views and never a second set of declarations.
 - `rd/if_list.md` — used to verify IF-level acceptance test references
 - Project source paths (e.g., `src/`)
 - Test paths (e.g., `tests/`)
@@ -104,15 +103,46 @@ Checks that the evidence pack references are consistent with the declared verifi
 - Each `UF-local` UF has a corresponding evidence entry (test run result, coverage report)
 - Each IF-chain test referenced in `guard-rail+chain` or `IF-acceptance` UFs has a corresponding evidence entry
 - Evidence entries are not stale (timestamp >= last code change, if determinable)
-- `uf_split/` companion files exist for every IF and are in sync with `uf.md`
+- If `uf_split/` exists, compare its entire generated set and `manifest.json` with the canonical `uf.md` using the read-only view checker below. Compare source/view hashes, UF IDs, parent IF, ownership and original contract blocks. An absent optional directory is `SKIP` and does not fail any gate.
+- If the request/project explicitly requires views, use `--required`; then every canonical parent IF with UFs must have its generated view and manifest.
 
 **FAIL conditions:**
 - Evidence entry missing for a `UF-local` UF that claims PASS
 - IF-chain evidence missing for `guard-rail+chain` or `IF-acceptance` UFs
-- `uf_split/` files out of sync with `uf.md` (UF-ID or Ownership mismatch)
+- Existing views are missing/inconsistent with their canonical source: missing/extra/modified/stale view files, source or view hash drift, UF-ID/parent IF/ownership/contract mismatch, or missing/modified manifest
+- Explicitly required views are absent; ordinary canonical-only projects do not fail because `uf_split/` is absent
 
 **WARN conditions:**
 - Evidence timestamps suggest staleness (> 7 days without code change annotation)
+
+---
+
+## Optional View Consistency Check
+
+```bash
+python -B <skill_dir>/scripts/validate_uf_views.py --root <project_root>
+# Only when the request/project explicitly requires views:
+python -B <skill_dir>/scripts/validate_uf_views.py --root <project_root> --required
+# Existing custom source/destination:
+python -B <skill_dir>/scripts/validate_uf_views.py --root <project_root> --source docs/uf.md --output-dir docs/uf_split
+```
+
+The checker selects `rd/uf.md`, then legacy `uf.md`, unless `--source` is supplied.
+It delegates to the sibling `uf-designer/scripts/uf_views.py --check`, sharing the
+producer's parser/manifest contract. For a separately installed generator, pass
+`--generator <path/to/uf_views.py>`. Existing/required views that cannot be checked
+are reported as failure; never silently accept them. Optional absence needs no
+generator installation. The checker never generates, overwrites or deletes views.
+
+Use the canonical source once for Gate 1/2 and test-path scans.
+`validate_test_paths.py` defaults to canonical UF/requirements documents and excludes
+generated views, so the same declaration is not counted twice. Validate any supplied
+views before using them, and resolve their declarations back to `uf.md`.
+
+For regeneration, preserve user edits first and run the producer explicitly.
+Do not repair a view by editing it or alter the canonical UF contract to make a
+stale view pass. See `../uf-designer/references/uf_views.md` for accepted source
+syntax, manifest, conflict protection and legacy-view migration.
 
 ---
 

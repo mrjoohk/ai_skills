@@ -1,8 +1,6 @@
 ---
 name: eval-planner
 description: "Designs domain-appropriate evaluation metrics, thresholds, and benchmark plans from REQ/UF/IF blocks or design documents. Use as the dedicated entry point for core-engineering Stage 8. Trigger when the user asks to define evaluation criteria, set acceptance thresholds, plan benchmarks, or translate requirements into measurable metrics — even if they don't explicitly mention 'Stage 8' or 'evaluation plan'. Also trigger when a design document exists and the user wants to know how to measure success. Boundary: engineering evaluation design only — defense-proposal KPI/SoA benchmarking belongs to defense-kpi-benchmark."
-user-invocable: true
-allowed-tools: Read, Write
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.
@@ -37,8 +35,8 @@ Dedicated entry point for core-engineering **Stage 8** (Verification & Evidence 
 
 ### Step 1 — Domain Detection and Task Classification
 Read the input documents and identify:
-- **Domain:** ML/Deep Learning · Audio/Speech · NLP · Computer Vision · Other
-- **Task Type:** Classification · Regression · Generation · Separation · Translation · Detection · etc.
+- **Domain:** software/CLI/API · document transformation · simulation · ML/Deep Learning · Audio/Speech · NLP · Computer Vision · Other
+- **Task Type:** contract correctness · preservation · latency · resource use · classification · regression · generation · separation · translation · detection · etc.
 - **Downstream Tasks:** If present, add a separate set of metrics
 
 ### Step 2 — Metric Selection
@@ -46,12 +44,12 @@ Select metrics that match the domain and task type.
 Refer to `references/reference.md` for the metric list by domain.
 
 Selection criteria:
-- **Primary metric** (1 only): Core metric that determines model selection
-- **Secondary metrics** (2–4): Trade-off and quality auxiliary metrics
+- **Primary condition/metric:** The acceptance result or measurement that determines success
+- **Secondary metrics** (as needed): Trade-off and quality auxiliary metrics
 - **Diagnostic metrics** (optional): For debugging, included in report only
 
 ### Step 3 — Threshold Setting
-Set concrete numerical thresholds for each metric:
+Set thresholds for quantitative metrics and explicit expected outcomes for other acceptance conditions. For example, a file converter may require unchanged original bytes, a valid output schema, and a specified conflict error. Do not invent model accuracy or training data for a non-ML project.
 ```
 - Baseline:   Based on papers / public benchmarks (cite source)
 - Target:     Acceptance criteria for this research (Given/When/Then format)
@@ -63,10 +61,12 @@ If thresholds are unclear:
 2. Leave a NOTE asking the user to confirm Target
 
 ### Step 4 — Benchmark Dataset Specification
-Specify the evaluation datasets for each task:
+Specify representative inputs, fixtures, or datasets for each task:
 - Public standard datasets (e.g., WSJ0-2mix, LibriSpeech, GLUE, etc.)
 - If internal data is available, add `[internal]` tag
 - Specify split criteria (test set, held-out set)
+
+For non-ML tasks, use relevant fixtures (valid/invalid documents, conflict cases, API requests), expected outcomes, environment, and repeatable checks. Dataset splits, seeds, model selection, and statistical significance are conditional, not universal prerequisites. When no relevant quantitative target is known, mark it unmeasured or proposed and proceed with independently defined acceptance checks.
 
 ### Step 5 — Generate evaluation_plan.md
 Generate `rd/evaluation_plan.md` using the Output Template below.
@@ -137,7 +137,7 @@ python <skill_dir>/scripts/validate_eval_plan.py evaluation_plan.md
 ---
 
 ## Notes
-- Thresholds must **always be specified numerically**. "Higher is better" is not allowed.
+- Quantitative thresholds need explicit numeric bounds; "higher is better" alone is not a target. For non-quantitative contracts, state the exact observable outcome instead.
 - Always indicate metric direction (↑/↓) to clarify whether higher or lower is better.
 - Select only 1 Primary metric — to keep the model selection criterion stable.
 - Domain metric reference: `references/reference.md`

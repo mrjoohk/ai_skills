@@ -36,7 +36,9 @@
     ],
     "office_document_pipeline": [
       "doc-writer",
-      "office-drm-bridge"
+      "office-drm-bridge",
+      "sdd-uml",
+      "icd-writer"
     ],
     "domain_audits": [
       "gpu-hpc-guard",
@@ -125,6 +127,36 @@
         "원격 insert·figpack은 현재 도구를 확인한 지문이 필요"
       ]
     },
+    "sdd-uml": {
+      "description": "소스코드·분석 문서 → 설계 모델 → SDD 4·5장 UML 다이어그램(PlantUML)·CSU 설명·함수설명 검사 → doc-writer 명세 → 한글 (다른 세션은 office-drm-bridge 워커의 sdd·write 연산)",
+      "skills": [
+        "sdd-uml",
+        "doc-writer",
+        "office-drm-bridge"
+      ],
+      "external_dependencies": [
+        "Java JRE 8 이상 (PlantUML jar 실행 — Windows 워커 PC)",
+        "Windows 맑은 고딕 (제출용 그림 — 다른 환경은 SDD_UML_FONT 로 미리 보기만)",
+        "Windows 한글·pywin32 (doc-writer 실제 쓰기)",
+        "사용자가 준 소스코드·분석 문서와 CSC·CSU 목록·설계식별자"
+      ]
+    },
+    "icd": {
+      "description": "SDD·소스·합의 규격 → ICD 그림(구성도·망 구성도·송수신 절차·상태도, PlantUML — sdd-uml 엔진)·검사·데이터 요소 표 초안·그림 크기 표기 → doc-writer 명세 → 한글 (다른 세션은 office-drm-bridge 워커의 icd·write 연산)",
+      "skills": [
+        "icd-writer",
+        "sdd-uml",
+        "doc-writer",
+        "office-drm-bridge"
+      ],
+      "external_dependencies": [
+        "Java JRE 8 이상 (PlantUML jar 실행 — Windows 워커 PC)",
+        "Windows 맑은 고딕 (제출용 그림 — 다른 환경은 --draft 초안만)",
+        "Windows 한글·pywin32 (doc-writer 실제 쓰기)",
+        "gcc·readelf (struct2icd — 대상과 같은 ABI, Windows 는 WSL)",
+        "프로젝트의 ICD 작성 규격·템플릿 명세·기준 대응표와 사용자가 준 SDD·소스·합의 규격"
+      ]
+    },
     "domain-audits": {
       "description": "GPU/HPC·물리·RAG 도메인별 조건부 감사",
       "skills": [
@@ -157,9 +189,8 @@
     }
   },
   "skill_install_excludes": {
-    "doc-writer": [
-      "runtime"
-    ]
+    "doc-writer": [],
+    "sdd-uml": []
   },
   "project_resources": [
     {
@@ -213,6 +244,16 @@
       "destination": "tools/hwpx-drm/dev",
       "required_files": [
         "capture_hwpml.py"
+      ]
+    },
+    {
+      "when_skills": [
+        "doc-writer"
+      ],
+      "source": "skills/office_document_pipeline/doc-writer/backends/hwp/e2e",
+      "destination": "tools/hwpx-drm/e2e",
+      "required_files": [
+        "hwpx_drm_e2e.py"
       ]
     },
     {
@@ -279,9 +320,11 @@
     "doc-writer": [
       "backends/office-reader/scripts/probe_format.py",
       "backends/office-reader/scripts/read_office_doc.py",
+      "backends/office-reader/scripts/render_office_doc.py",
       "backends/office-writer/scripts/write_office_doc.py",
       "backends/office-writer/scripts/verify_protection.py",
       "backends/hwp/scripts/hwpx_api.py",
+      "backends/hwp/e2e/hwpx_drm_e2e.py",
       "references/office.md",
       "references/hwp.md",
       "references/spec.md",
@@ -313,6 +356,61 @@
     "agent-executor": [
       "references/reference.md",
       "references/examples.md"
+    ],
+    "uf-designer": [
+      "scripts/uf_views.py",
+      "scripts/validate_uf_design.py",
+      "references/uf_views.md",
+      "assets/uf_block_template.md",
+      "assets/uf_views_source.example.md"
+    ],
+    "uf-chain-validator": [
+      "scripts/validate_uf_views.py",
+      "scripts/validate_test_paths.py"
+    ],
+    "req-elicitor": [
+      "scripts/validate_requirements.py",
+      "assets/requirements_template.md"
+    ],
+    "sdd-uml": [
+      "references/spec.md",
+      "references/model.md",
+      "references/profiles.md",
+      "references/workflow.md",
+      "runtime/sdd_uml.py",
+      "backends/plantuml/scripts/plantuml_backend.py",
+      "backends/plantuml/vendor/plantuml-1.2022.12.jar",
+      "backends/plantuml/references/env.md",
+      "templates/sdd-v1/profile.json",
+      "templates/sdd-v1/sdd_style.puml"
+    ],
+    "icd-writer": [
+      "references/workflow.md",
+      "runtime/icd_render_check.py",
+      "runtime/icd_spec_sizes.py",
+      "runtime/struct2icd.py",
+      "templates/icd-v1/uml/icd_style.puml",
+      "templates/icd-v1/uml/IFC_CTX.puml",
+      "templates/icd-v1/uml/IFC_NET.puml",
+      "templates/icd-v1/uml/IFC_SEQ.puml",
+      "templates/icd-v1/uml/IFC_STATE.puml"
+    ]
+  },
+  "project_template": {
+    "mode": "shared",
+    "categories": [
+      "engineering_pipeline",
+      "agent_orchestration"
+    ],
+    "include_skills": [
+      "repo-doc-writer",
+      "cursor-task-formatter",
+      "code-reviewer",
+      "project-summarizer"
+    ],
+    "targets": [
+      "claude",
+      "codex"
     ]
   }
 }

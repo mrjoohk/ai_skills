@@ -76,9 +76,9 @@ UF-12 (배치 처리)의 처리 시간이 목표(200ms)를 초과한다.
    - UF 체인 검증 후, 더 상세한 디버그 가이드 생성
 
 3. **agent-orchestration** + **uf-if-debug-mapper**
-   - Agent-1 (Architect)이 맵 생성
-   - Agent-2 (Builder)가 코드 수정 지점 참고
-   - Agent-3 (Verifier)가 증거 검증
+   - 메인이 필요한 매핑·수정·검증 역할을 독립성·가용 슬롯에 따라 배정합니다(고정 인원수 아님).
+   - 파일별 writer 한 명과 메인 포함 런타임 한도를 지키고, 공유 정본·대장은 메인이 씁니다.
+   - 실패는 영향받는 의존 작업만 보류하며 독립 작업은 계속합니다.
 
 ## 4개 섹션 구조
 
@@ -145,16 +145,20 @@ UF-12 (배치 처리)의 처리 시간이 목표(200ms)를 초과한다.
 - **메모리:** `memory_profiler`, `tracemalloc`
 - **측정 항목:** peak 메모리, 처리량, 레이턴시/지터
 
-## 증거 출력물 (필수)
+## 증거 출력물 (주장·위험에 따라 선택)
 
 ```
-reports/uf_if_debug_map.md          — 전체 디버그 맵 문서
-reports/debug/<run>/logs.txt        — 실행 로그
-evidence_pack/metrics.yaml          — pass/fail 임계값
-coverage.xml                        — 테스트 변경 시
+docs/uf_if_debug_map.md             — 위치가 없는 프로젝트의 정본 예; 사용자·기존 위치 우선
+reports/debug/<run>/logs.txt        — 재현 실행 시 로그 또는 기존 검사 결과 참조
+evidence_pack/metrics.yaml          — 증거 팩을 쓰는 프로젝트의 정량 결과·조건·단위
+coverage.xml                        — 기존 커버리지 게이트에서 요구할 때
 ```
+
+프로젝트 runner와 설치 버전의 옵션을 확인합니다. pytest에서는 실제 경로로 바꾼 `python -B -m pytest tests/test_example.py::test_failure -v`처럼 선택 실행할 수 있습니다. 새 프로세스 실행과 외부 상태·fixture 격리는 따로 확인합니다. 재현 가능한 버그는 수정 전 실패·후 통과를 확인하고, 낮은 위험의 문구 수정까지 새 회귀 시험을 일괄 요구하지 않습니다. 기존 필수 통제는 유지합니다.
 
 ## Agent Orchestration 통합
+
+아래는 역할 예시입니다. 작은 작업은 메인이 직접 수행하고, 독립 작업의 위임 이점이 있을 때만 준비된 입력과 쓰기 범위·완료 기준을 정해 배정합니다.
 
 | Agent | 역할 | 이 스킬의 사용처 |
 |-------|------|-----------|

@@ -1,6 +1,6 @@
 # GLOBAL_RULES.md
 
-Common working defaults · v3 · 2026-10-26
+Common working defaults · v4 · 2026-10-31
 
 ## Scope and authority
 
@@ -42,3 +42,14 @@ Common working defaults · v3 · 2026-10-26
 - Update current canonical documents in place; preserve important historical decisions separately. Do not keep an obsolete current value merely to retain its history.
 - Create only necessary folders and records. If logging is enabled, the main agent owns shared IDs and logs; workers return change summaries for one batched update.
 - Finish with the outcome, relevant verification and material limitations. Disclose unresolved work; do not declare completion solely because it has been registered in a ledger.
+
+
+<!-- ai-skills:shared:start -->
+## Shared workspace skills
+
+- Resolve the shared library from `AI_SKILLS_HOME` when set (an absolute path to the ai_skills repository). Otherwise, walk from the actual working project upward and use the nearest `ai_skills/skills/pipelines.json`; when working in ai_skills itself, use its own catalog. Do not hard-code a drive, username or PC-specific workspace path.
+- If a library is found, read the `GLOBAL_RULES.md` beside its ai_skills repository when present, and the actual project's `PROJECT_RULES.md` when present. Use `skills/pipelines.json` to locate a requested skill; read only the relevant SKILL.md and its needed resources. If the library is unavailable, report that limitation and continue unaffected work.
+- Shared skills are registered through user-level skill-folder links. A path mentioned in these instructions alone does not register a skill with the runtime. Prefer the canonical shared skill over an outdated project copy; preserve project-specific skills and custom changes.
+- Keep the actual working project separate from the shared library. Run skill tools from the project directory; use `--project-root` or `AI_PROJECT_ROOT` when the working directory is ambiguous. Inputs, outputs and project state belong to that project. Never infer the working project from a shared script's installation path.
+- Edit the shared library only when the request includes maintaining shared skills. Routine project work must not change the library's instructions or bundled resources. A shared update affects every linked project; use an explicit project snapshot when a fixed version is required.
+<!-- ai-skills:shared:end -->

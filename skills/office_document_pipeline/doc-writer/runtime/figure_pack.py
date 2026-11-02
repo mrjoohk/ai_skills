@@ -207,6 +207,7 @@ def write_report(rec, path, started):
 def build_parser():
     ap = argparse.ArgumentParser(description="DRM 출처 문서의 그림 문단만 그림 하나짜리 보호 문서로 나눠 둔다")
     ap.add_argument("source")
+    ap.add_argument("--project-root", help="작업 프로젝트(기본: AI_PROJECT_ROOT 또는 실행 프로젝트)")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--only", help="쉼표로 구분한 그림 번호(k) — 없으면 모두")
     ap.add_argument("--report")
@@ -221,9 +222,13 @@ def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
     args = build_parser().parse_args(argv)
+    from _paths import project_root
+    root = project_root(HERE, explicit=args.project_root)
+    ins.ROOT = root
+    ins.wd.ROOT = root
     started = datetime.datetime.now()
-    src, out_dir = Path(args.source).resolve(), Path(args.out_dir).resolve()
-    report = Path(args.report) if args.report else out_dir.with_name(out_dir.name + ".pack_report.md")
+    src, out_dir = (root / args.source).resolve(), (root / args.out_dir).resolve()
+    report = root / args.report if args.report else out_dir.with_name(out_dir.name + ".pack_report.md")
     rec = {"source": str(src), "out_dir": str(out_dir), "ok": False,
            "error": "실행 중 — 이 보고가 남았으면 끝나지 않았다(콘솔의 오류를 본다)"}
     write_report(rec, report, started)

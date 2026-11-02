@@ -1,0 +1,31 @@
+@startuml D-MHS-CII-SFR-001_SEQ
+!include sdd_style.puml
+autonumber
+participant ":SIM_HOST 스케줄러" as SCH <<CSC>>
+participant ":cls_uplink" as CLS
+participant ":UDP_Module" as UDP
+participant ":CLIO S/W" as CLIO <<외부 SW>>
+
+SCH -> CLS : init_cls()
+CLS -> UDP : open_send_socket()
+CLS -> UDP : open_recv_socket()
+loop 스케줄러 주기마다 (모의 종료 시까지)
+  SCH -> CLS : cls_link()
+  activate CLS
+  CLS -> CLS : downlink_c2h()
+  CLS -> CLS : rcv_cls_packet(sock, buf, len)
+  CLIO ->> UDP : CLS IO 계측 데이터 패킷 (C2H_DATA)
+  CLS -> UDP : recv_packet(sock, buf, len)
+  UDP --> CLS : 수신 바이트 수
+  CLS -> CLS : makeCLStoGUIData(dst, ddata)
+  opt send_count % 2 == 0
+    CLS -> CLS : makeGUItoCLSData(udata, src)
+    CLS -> CLS : makeUplinkData(dest)
+    CLS -> CLS : uplink_h2c()
+    CLS -> CLS : send_cls_packet(sock, buf, len)
+    CLS -> UDP : send_packet(sock, buf, len)
+    UDP ->> CLIO : CLS IO 반영 데이터 패킷 (H2C_DATA)
+  end
+  deactivate CLS
+end
+@enduml

@@ -9,8 +9,8 @@ from unittest import mock
 
 _HERE = Path(__file__).resolve()
 _CANDIDATES = [_HERE.parents[2] / "office-writer" / "scripts" / "write_office_doc.py"]
-_CANDIDATES += [p / ".claude" / "skills" / "doc-writer" / "backends" / "office-writer" / "scripts" / "write_office_doc.py"
-                for p in _HERE.parents]
+_CANDIDATES += [p / runtime / "skills" / "doc-writer" / "backends" / "office-writer" / "scripts" / "write_office_doc.py"
+                for p in _HERE.parents for runtime in (".claude", ".agents")]
 SCRIPT = next((p for p in _CANDIDATES if p.is_file()), _CANDIDATES[0])
 spec = importlib.util.spec_from_file_location("office_policy_under_test", SCRIPT)
 office = importlib.util.module_from_spec(spec)

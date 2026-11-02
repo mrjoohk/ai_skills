@@ -44,6 +44,14 @@
 | 5 | Evidence pack reference exists | Path and schema documented |
 | 6 | CI gate matches local expected values | Coverage thresholds match |
 | 7 | IF → UF linkage completeness | All UFs have parent IF |
+| 8 | Optional UF view consistency | Absent optional views SKIP; existing or explicitly required views match the canonical source and generated manifest |
+
+UF declarations and test plans come from the single canonical `uf.md`. Per-IF
+`uf_split/` views are optional, generated and read-only; do not count both as UF
+definitions. Run `scripts/validate_uf_views.py --root <project>` before consuming
+existing views, adding `--required` only when the user/project requires them.
+Missing/extra/modified/stale files, owner/contract drift and manifest differences
+are Gate 3 failures when views exist. Missing optional views are not a failure.
 
 ---
 

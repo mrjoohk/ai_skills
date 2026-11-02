@@ -19,9 +19,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bridge_core as core  # noqa: E402
 
-DEFAULT_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
-
-
 def new_id():
     return "%s_%04x" % (time.strftime("%y%m%d_%H%M%S"), random.randrange(0x10000))
 
@@ -93,12 +90,12 @@ def wait_result(root, rid, wait):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="office-drm-bridge 클라이언트")
-    ap.add_argument("--root", default=DEFAULT_ROOT)
+    ap.add_argument("--root", help="작업 프로젝트(기본: AI_PROJECT_ROOT 또는 실행 프로젝트)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
     s = sub.add_parser("submit")
     s.add_argument("--op", required=True, choices=core.OPS,
-                   help="오피스: read search dump protect replace fill / 한/글(.hwpx): inspect outline tables fields search verify fill replace / 공통: purge")
+                   help="오피스: read search dump protect replace fill render(슬라이드·쪽·차트 그림) / 한/글(.hwpx): inspect outline tables fields search verify fill replace insert figpack images / 명세(.md): write / 설계 모델(model.json): sdd / ICD 그림 원본 폴더(uml): icd / 공통: purge")
     s.add_argument("--path")
     s.add_argument("--args-json", default="{}")
     s.add_argument("--args-file")
@@ -108,7 +105,7 @@ def main(argv=None):
     r = sub.add_parser("result")
     r.add_argument("id")
     opt = ap.parse_args(argv)
-    root = os.path.abspath(opt.root)
+    root = core.project_root(opt.root)
     if opt.cmd == "status":
         alive, hb = worker_alive(root)
         print("워커: %s %s" % ("켜져 있다" if alive else "꺼져 있다", json.dumps(hb, ensure_ascii=False) if hb else ""))

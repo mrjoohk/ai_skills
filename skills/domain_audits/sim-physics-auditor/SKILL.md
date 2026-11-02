@@ -1,8 +1,6 @@
 ---
 name: sim-physics-auditor
 description: "Audits physics and simulation consistency: units, dimensions, coordinate frames, numerical stability, and domain-specific invariants."
-user-invocable: true
-allowed-tools: Read, Write
 ---
 
 # Sim Physics Auditor

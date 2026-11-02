@@ -7,8 +7,10 @@ Usage:
     python validate_test_paths.py [--root <repo_root>] [--strict] [--docs GLOB ...]
 
 Default target documents (sources of declarations only — historical review docs excluded):
-    rd/uf.md, rd/requirements.md, rd/uf_split/*.md
-    (legacy fallback: uf.md, requirements.md, uf_split/*.md at repo root)
+    rd/uf.md, rd/requirements.md
+    (legacy fallback: uf.md, requirements.md at repo root)
+    Generated uf_split views are deliberately excluded: scan the canonical source
+    once. Check existing/required views separately with validate_uf_views.py.
 
 Buckets:
     OK         — file (and function) exists
@@ -35,9 +37,9 @@ except (AttributeError, ValueError):
     pass
 
 DEFAULT_DOC_GLOBS = [
-    "rd/uf.md", "rd/requirements.md", "rd/uf_split/*.md",
+    "rd/uf.md", "rd/requirements.md",
     # legacy layouts (project root)
-    "uf.md", "requirements.md", "uf_split/*.md",
+    "uf.md", "requirements.md",
 ]
 PATH_RE = re.compile(r"\b((?:tests|scripts)/[A-Za-z0-9_\-./]*\.(?:py|cpp|cc|cxx|hpp|hh|sh|md|scn|yaml|json))\b")
 FUNC_RE = re.compile(r"\b([A-Za-z0-9_\-./]+\.(?:py|cpp|cc|cxx|hpp|hh))::([A-Za-z_]\w*)")

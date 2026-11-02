@@ -30,6 +30,9 @@ that `uf-implementor` can directly implement.
 | `references/reference.md` | UF Block format, algorithm summary patterns, edge case taxonomy, verification plan format |
 | `assets/uf_block_template.md` | Copy → fill for each UF Block in uf.md |
 | `scripts/validate_uf_design.py` | Run after generating uf.md to verify completeness |
+| `scripts/uf_views.py` | Generate optional per-IF views, or read-only `--check` when views exist/are required |
+| `references/uf_views.md` | Accepted UF syntax, manifest, optional-view policy and safe regeneration |
+| `assets/uf_views_source.example.md` | Complete example canonical source for the template format |
 
 ---
 
@@ -133,35 +136,43 @@ Any `UNCOVERED` → revise `uf.md`/`if_list.md` and re-run before handoff.
 ### Phase D — Validation
 
 ```bash
-python <skill_dir>/scripts/validate_uf_design.py uf.md
+python -B <skill_dir>/scripts/validate_uf_design.py rd/uf.md
 ```
 
 Fix all failures before handing off.
 
 ---
 
-### Phase E — Generate per-IF Companion Documents (uf_split/)
+### Phase E — Optional per-IF Views (uf_split/)
 
-After `uf.md` is complete and validated, split it into per-IF companion files.
-Create one file per IF under `uf_split/`:
+`uf.md` is the single canonical UF definition. Generate `uf_split/` only when the
+user requests per-IF views or an existing project workflow requires them. Otherwise
+finish after Phase D; an absent optional view directory is not a gate failure.
 
+Use the deterministic generator rather than manually copying blocks:
+
+```bash
+python -B <skill_dir>/scripts/uf_views.py rd/uf.md
+python -B <skill_dir>/scripts/uf_views.py rd/uf.md --check
 ```
-uf_split/
-  uf_if01.md   ← all UF blocks whose parent IF is IF-01
-  uf_if02.md   ← all UF blocks whose parent IF is IF-02
-  uf_if03.md   ← all UF blocks whose parent IF is IF-03
-  ...
-```
 
-Each companion file contains:
-- A header: `# UF Blocks — IF-NN (IF name)` 
-- The full UF Blocks for that IF, copied verbatim from `uf.md`
-- A summary table at the top: `UF-ID | Name | Verification Owner`
+The default destination is `uf_split/` beside the selected canonical source,
+including legacy project-root layouts. `--output-dir <path>` selects an existing
+parent directory's destination. Outputs are `uf_ifNN.md` plus `manifest.json`.
+Views contain a small source/hash header and the original UF blocks, preserving
+UF IDs, parent IF, verification ownership and all contract bytes. The manifest
+tracks source/view SHA-256, UF IDs, owner values and source byte ranges.
 
-> `uf.md` remains the single canonical source. The `uf_split/` files are read-only
-> derived views — they are regenerated whenever `uf.md` changes.
+When views already exist, verify them even if this run did not request generation.
+When the project explicitly requires views, run `--check --required`; missing views
+then fail. Existing views must have the generated manifest and match the complete
+canonical UF set. Missing, extra, modified or stale views fail the consistency check.
 
-**Output:** `uf_split/uf_if01.md`, `uf_split/uf_if02.md`, … (one per IF)
+Generation preflights the full set before applying changes. It refuses to overwrite
+unmanaged files, edited generated files or a modified manifest. Preserve such files
+before regenerating. It never edits `uf.md` or deletes unrelated files. Obsolete,
+unmodified managed views are removed only with explicit `--prune`; see
+`references/uf_views.md` for recovery and the supported bullet declaration syntax.
 
 ---
 
@@ -171,8 +182,7 @@ Each companion file contains:
 ✅ Stage 7 + 7.5 complete.
   - rd/uf.md                     (canonical UF Blocks — all IFs)
   - rd/uf_if_coverage_review.md  (Stage 7.5 coverage matrix — Gate G2, no UNCOVERED)
-  - rd/uf_split/uf_if01.md       (per-IF companion view, IF-01)
-  - ...                          (one file per IF)
+  - optional: rd/uf_split/      (read-only generated views + manifest, only when requested/required)
 
 Two options for next steps:
   A. Validate design first  → run /uf-chain-validator with rd/uf.md + rd/if_list.md
@@ -194,4 +204,5 @@ Two options for next steps:
 - [ ] No assembly/packaging/merge node is assigned `UF-local` without explicit justification
 - [ ] I/O chain is continuous across all UFs within each IF
 - [ ] UF-IDs follow `UF-[parent_IF_num]-[seq]` format
-- [ ] `uf_split/` companion files exist for every IF and match `uf.md`
+- [ ] `uf.md` is the only canonical UF definition; no views were generated without a request/project need
+- [ ] If views exist or are explicitly required, `uf_views.py --check` passes (add `--required` for required views)

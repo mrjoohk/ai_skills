@@ -1,14 +1,14 @@
 # 한글 필드·치환·저장 backend
 
-프로젝트 루트에서 `tools/hwpx-drm/scripts/hwpx_drm.py`를 사용한다. 실제 앱 환경·문서 권한·템플릿은 대상 프로젝트가 제공한다. 보호 문서는 허용 앱으로 열고 실패를 우회하지 않는다.
+프로젝트 루트에서 `.claude/skills/doc-writer/backends/hwp/scripts/hwpx_drm.py`를 사용한다. 실제 앱 환경·문서 권한·템플릿은 대상 프로젝트가 제공한다. 보호 문서는 허용 앱으로 열고 실패를 우회하지 않는다.
 
 ## 값과 편집
 
 누름틀·셀 필드는 `fill`, 고유한 자리표시 글자는 `replace`를 쓴다. `--map`은 UTF-8 JSON 또는 Markdown의 JSON 코드 블록이다. 중복 키·중첩 값·필드 구분 문자 0x02는 거절한다.
 
-```powershell
-python tools/hwpx-drm/scripts/hwpx_drm.py fill reference/form.hwpx --map values.md --out output_docs/filled.hwpx
-python tools/hwpx-drm/scripts/hwpx_drm.py replace reference/document.hwpx --map replacements.md --out output_docs/replaced.hwpx
+```bat
+python .claude/skills/doc-writer/backends/hwp/scripts/hwpx_drm.py fill reference/form.hwpx --map values.md --out output_docs/filled.hwpx
+python .claude/skills/doc-writer/backends/hwp/scripts/hwpx_drm.py replace reference/document.hwpx --map replacements.md --out output_docs/replaced.hwpx
 ```
 
 fill은 FieldExist로 존재 여부를 확인하고 같은 이름의 모든 필드를 채운 뒤 GetFieldText로 대조한다. 이름 뒤 `{{0}}`처럼 인스턴스를 지정하면 개별 값에 사용한다. 저장 후 재열기에서도 값을 확인한다. 없는 필드·불일치가 있으면 종료코드 1이다.

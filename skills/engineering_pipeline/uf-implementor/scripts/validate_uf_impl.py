@@ -20,6 +20,7 @@ Checks:
 Exits with code 0 if all pass, 1 if any fail.
 """
 
+import argparse
 import sys
 import re
 from pathlib import Path
@@ -30,32 +31,32 @@ WARN = "⚠️ "
 
 
 def find_python_files(directory: Path) -> list[Path]:
-    return sorted(directory.glob("*.py")) if directory.exists() else []
+    return sorted(p for p in directory.rglob("*.py") if "__pycache__" not in p.parts) if directory.is_dir() else []
 
 
-def check_uf_impl(project_root: str) -> int:
+def check_uf_impl(project_root: str, source_dir="src/uf", test_dir="tests/unit", report_dir="reports/impl") -> int:
     root = Path(project_root)
     results = []
     failures = 0
 
-    src_uf = root / "src" / "uf"
-    tests_unit = root / "tests" / "unit"
-    reports_dir = root / "reports" / "impl"
+    src_uf = root / source_dir
+    tests_unit = root / test_dir
+    reports_dir = root / report_dir
 
     # 1. src/uf/ exists
     src_files = find_python_files(src_uf)
     results.append({
-        "check": "src/uf/ 디렉토리 및 구현 파일",
+        "check": f"구현 디렉토리: {src_uf}",
         "passed": len(src_files) > 0,
-        "detail": f"{len(src_files)}개 .py 파일 발견" if src_files else "src/uf/ 없음 또는 .py 파일 없음"
+        "detail": f"{len(src_files)}개 .py 파일 발견" if src_files else "지정한 구현 경로에 .py 파일 없음"
     })
 
     # 2. tests/unit/ exists
-    test_files = find_python_files(tests_unit)
+    test_files = [p for p in find_python_files(tests_unit) if p.name.startswith("test_")]
     results.append({
-        "check": "tests/unit/ 디렉토리 및 테스트 파일",
+        "check": f"테스트 디렉토리: {tests_unit}",
         "passed": len(test_files) > 0,
-        "detail": f"{len(test_files)}개 test_*.py 파일 발견" if test_files else "tests/unit/ 없음 또는 테스트 파일 없음"
+        "detail": f"{len(test_files)}개 test_*.py 파일 발견" if test_files else "지정한 테스트 경로에 test_*.py 파일 없음"
     })
 
     # 3. Implementation report
@@ -63,7 +64,7 @@ def check_uf_impl(project_root: str) -> int:
     results.append({
         "check": "구현 리포트 (uf_impl_report_*.md)",
         "passed": len(report_files) > 0,
-        "detail": f"{report_files[0].name} 발견" if report_files else "reports/impl/uf_impl_report_*.md 없음",
+        "detail": f"{report_files[0].name} 발견" if report_files else f"{reports_dir}/uf_impl_report_*.md 없음",
         "warning_only": len(report_files) == 0
     })
 
@@ -79,7 +80,7 @@ def check_uf_impl(project_root: str) -> int:
     results.append({
         "check": "구현 완성도 (bare pass 없음)",
         "passed": len(stub_issues) == 0,
-        "detail": "모든 함수 구현됨" if not stub_issues else f"미구현 stub: {'; '.join(stub_issues)}",
+        "detail": "이 구조 검사에서 bare stub 미발견 (동작 검증은 별도 테스트)" if not stub_issues else f"미구현 stub: {'; '.join(stub_issues)}",
         "warning_only": len(stub_issues) > 0
     })
 
@@ -98,7 +99,7 @@ def check_uf_impl(project_root: str) -> int:
     assert_count = 0
     for f in test_files:
         content = f.read_text(encoding="utf-8", errors="replace")
-        assert_count += len(re.findall(r'\bassert\b', content))
+        assert_count += len(re.findall(r'\bassert\b|\bself\.assert[A-Z]\w*\s*\(', content))
     results.append({
         "check": "assert 문 존재",
         "passed": assert_count >= 1,
@@ -143,6 +144,15 @@ def check_uf_impl(project_root: str) -> int:
     return 0 if failures == 0 else 1
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Python UF layout smoke check; does not prove behavior or run tests")
+    parser.add_argument("project_root", nargs="?", default=".")
+    parser.add_argument("--source-dir", default="src/uf", help="Project-relative or absolute existing Python source directory")
+    parser.add_argument("--test-dir", default="tests/unit", help="Project-relative or absolute existing test directory")
+    parser.add_argument("--report-dir", default="reports/impl")
+    args = parser.parse_args(argv)
+    return check_uf_impl(args.project_root, args.source_dir, args.test_dir, args.report_dir)
+
+
 if __name__ == "__main__":
-    project_root = sys.argv[1] if len(sys.argv) > 1 else "."
-    sys.exit(check_uf_impl(project_root))
+    sys.exit(main())

@@ -1,6 +1,6 @@
 # 한글 판독 backend
 
-프로젝트 루트에서 `tools/hwpx-drm/scripts/hwpx_drm.py`를 사용한다. 같은 코드는 설치된 `.claude/skills/doc-writer/backends/hwp/`에도 있다. Windows·한글·pywin32가 필요하며 그 외 세션은 office-drm-bridge를 사용한다.
+프로젝트 루트에서 `.claude/skills/doc-writer/backends/hwp/scripts/hwpx_drm.py`를 사용한다(예전 설치의 `tools/hwpx-drm/`은 옛 사본일 수 있다). Windows·한글·pywin32가 필요하며 그 외 세션은 office-drm-bridge를 사용한다.
 
 | 명령 | 읽는 내용 | 결과 |
 |---|---|---|
@@ -31,7 +31,7 @@ verify 기본 `--protection preserve`는 열 수 있는 평문 ZIP/OLE 문서도
 
 제목 수준은 개요 문단을 우선하고, 없으면 짧은 번호 문단을 추정할 수 있다. 추정 제목은 숫자가 들어간 보통 문장을 포함할 수 있다. 개요 자동 번호·쪽 번호·변경 추적 등은 모델만으로 모두 확인되지 않으므로 실제 문서 대조와 구별한다. 문서의 메모는 검토 의견일 수 있으므로 작성 지시로 자동 적용하지 않는다.
 
-`파싱 누락 의심`은 알려지지 않은 XML 배치가 있을 수 있다는 뜻이다. 원문과 모델을 대조하고 필요하면 `tools/hwpx-drm/dev/capture_hwpml.py --skip-synthetic --vocab <문서>`로 요소·속성 구조만 확인한다. 이 개발 도구는 실제 앱을 실행하므로 현재 작업 범위와 환경이 갖춰졌을 때만 사용한다.
+`파싱 누락 의심`은 알려지지 않은 XML 배치가 있을 수 있다는 뜻이다. 원문과 모델을 대조하고 필요하면 `.claude/skills/doc-writer/backends/hwp/dev/capture_hwpml.py --skip-synthetic --vocab <문서>`로 요소·속성 구조만 확인한다. 이 개발 도구는 실제 앱을 실행하므로 현재 작업 범위와 환경이 갖춰졌을 때만 사용한다.
 
 ## Python API
 

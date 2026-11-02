@@ -1,8 +1,6 @@
 ---
 name: rag-data-quality
 description: "Assesses RAG corpus quality: chunking, metadata, deduplication, coverage, and recall/rerank evaluation for any domain."
-user-invocable: true
-allowed-tools: Read, Write
 ---
 
 # RAG Data Quality

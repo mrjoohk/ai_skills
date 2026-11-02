@@ -11,9 +11,12 @@
     - <scenario>: <expected behavior>
     - <scenario>: <expected behavior>
 - Verification Plan:
-    Unit:        tests/unit/test_<uf_name>.py::<test_func>
-    Integration: tests/integration/test_<if_name>.py::<test_func>
-    Coverage:    >= 90%
+    Ownership: <UF-local | guard-rail+chain | IF-acceptance>
+    Unit Verification:
+      - <standalone test path::test_func for UF-local; guard test for guard-rail+chain; N/A for IF-acceptance>
+      - Coverage target: <>= 90% for UF-local; N/A for other owners>
+    Chain Verification:
+      - <IF-chain/acceptance test path::test_func for chain owners; N/A for UF-local>
 - Evidence Pack Fields: scenario_id, run_id, metrics, environment, commit_sha
 
 ---

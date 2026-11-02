@@ -18,6 +18,13 @@ LINE_TYPES = ["None", "Solid", "Dash", "Dot", "DashDot", "DashDotDot", "LongDash
 LINE_WIDTHS = ["0.1mm", "0.12mm", "0.15mm", "0.2mm", "0.25mm", "0.3mm", "0.4mm", "0.5mm", "0.6mm", "0.7mm", "1.0mm"]
 SUBSETS = {"CellBorderFill": ("FillAttr",), "ShapeObject": ("ShapeTableCell", "ShapeCaption")}   # 형식 래퍼의 하위 집합
 #                                                       (실측 G1 · ShapeCaption 은 한컴 포럼·pyhwpx 꼴, 실측 전 U-30)
+# 표 쪽 나눔·배치 칸 → HWPML 이름(값 차례 — 실측 P-068 T3: TreatAsChar 0→false, HorzRelTo 3→Para, HorzAlign 1→Center,
+# VertRelTo 2→Para, FlowWithText 1→true; 나머지 이름 차례는 한/글 자동화 문서 꼴 — 흉내)
+FLOAT_NAMES = {"TreatAsChar": None, "TextWrap": None, "PageBreak": None, "RepeatHeader": None, "FlowWithText": None,
+               "HorzRelTo": ("Paper", "Page", "Column", "Para"), "HorzAlign": ("Left", "Center", "Right", "Inside", "Outside"),
+               "VertRelTo": ("Paper", "Page", "Para"), "VertAlign": ("Top", "Center", "Bottom", "Inside", "Outside"),
+               "HorzOffset": None, "VertOffset": None}
+FLOAT_BOOL = ("TreatAsChar", "FlowWithText")
 SIDE_TYPES = ["Left", "Right", "Top", "Bottom"]                 # SideType 값 차례(흉내 — 실제 값은 실측 전, 이름으로만 쓴다)
 AUTONUM_TYPES = ["Page", "Footnote", "Endnote", "Figure", "Table", "Equation"]   # AutoNumType 이름(pyhwpx) — 값은 흉내
 OBJ_TAGS = ("TABLE", "PICTURE", "LINE", "RECTANGLE", "ELLIPSE", "ARC", "POLYGON", "CURVE", "CONNECTLINE", "CONTAINER",
@@ -92,6 +99,8 @@ class _Action:
     def GetDefault(self, name, hset):
         if name in ("CellBorderFill", "TablePropertyDialog", "TableCreate"):   # 기본값으로(앞 호출 값이 남지 않게)
             self.h._param_default(name)
+        if name == "ParagraphShape":                   # 문단 모양 — 앞 호출의 SetItem 값이 남지 않게(실제는 캐럿 문단 값)
+            self.h.HParameterSet.HParaShape.HSet.items.clear()
         self.h.defaults_got.add(name)
         return True
 
@@ -144,6 +153,11 @@ class _Action:
         elif name == "StyleDelete" and self.h.hwpml is not None:            # 스타일 지우기 (P-033 PoC 흉내)
             return self.h._style_delete(ps.HStyleDelete.Target, ps.HStyleDelete.Alternation)
         elif name == "ParagraphShape" and self.h.hwpml is not None:         # 개요 수준 (P-031 제목 수준 고치기)
+            items = ps.HParaShape.HSet.items
+            if "KeepWithNext" in items:                                     # 다음 문단과 함께 (P-068 F4)
+                if self.h.keep_fail:
+                    return False
+                return self.h._para_keep(int(items["KeepWithNext"]))
             return self.h._para_level(getattr(ps.HParaShape, "HeadingType", None), getattr(ps.HParaShape, "Level", None))
         elif name == "InsertFile":
             f = ps.HInsertFile
@@ -633,12 +647,71 @@ class FakeHwp:
 
     def _cell_block(self, on):
         self.cell_block = on
+        self.block_start = (self.cell["r"], self.cell["c"]) if on and self.cell else None
+        self.block_extend = False
         if not on:
             self.selection = None
 
+    block_start = None
+    block_extend = False
+    merge_ignore = False                       # 음성 대조: 칸 합치기가 듣지 않음
+
+    def _cell_merge(self):
+        """세로 칸 합치기 흉내(P-074 PoC M1): 셀 블록 처음 칸부터 지금 칸까지(같은 열) — 위 칸 RowSpan, 가린 칸은 없앤다
+        (한/글 HWPML 꼴). 아래 묶음부터 부르면 칸 차례 번호가 흔들리지 않는다."""
+        if not (self.cell_block and self.block_start and self.block_extend) or self.merge_ignore:
+            return                             # 블록 늘이기 없이(채취 흐름 등) — 예전처럼 아무것도 하지 않는다
+        (r0, c0), r1, c1 = self.block_start, self.cell["r"], self.cell["c"]
+        el = self._para_el(self.cell["para"])
+        tbl, _ = self._cell_ps(el)
+        rows = tbl.findall("ROW")
+        if c1 == c0 and r1 > r0:               # 세로 한 열
+            top = rows[r0].findall("CELL")[c0]
+            top.set("RowSpan", str(r1 - r0 + 1))
+            for r in range(r0 + 1, r1 + 1):
+                cell = next(c for c in rows[r].findall("CELL") if c.get("ColAddr") == str(c0))
+                rows[r].remove(cell)
+            self.log.append(("TableMergeCell", r0, c0, r1 - r0 + 1))
+        elif r1 == r0 and c1 > c0:             # 가로 한 줄(P-078 M3 — 제목 줄 '구분')
+            left = next(c for c in rows[r0].findall("CELL") if c.get("ColAddr") == str(c0))
+            left.set("ColSpan", str(c1 - c0 + 1))
+            for c in range(c0 + 1, c1 + 1):
+                x = next(x for x in rows[r0].findall("CELL") if x.get("ColAddr") == str(c))
+                if left.get("Width") is not None and x.get("Width") is not None:   # 합친 칸 너비 = 칸 너비 합
+                    left.set("Width", str(int(left.get("Width")) + int(x.get("Width"))))
+                rows[r0].remove(x)
+            self.log.append(("TableMergeCell", r0, c0, "right", c1 - c0 + 1))
+        else:
+            return
+        self.merged_at = (r0, c0)
+        self.cell.update(r=r0, c=c0, p=0)
+        self._put_para(self.cell["para"], el)
+
+    merged_at = None
+    cell_align_ignore = False                  # 음성 대조: 칸 안 가운데 정렬이 듣지 않음
+
+    def _cell_align(self, align):
+        """칸 글자 정렬 흉내(P-078 M2b): 셀 블록(합친 칸) 또는 지금 칸의 문단 모두. 칸은 ColAddr 로 찾는다(합친 뒤 차례가 바뀜)."""
+        if self.cell_align_ignore:
+            return
+        el = self._para_el(self.cell["para"])
+        tbl, _ = self._cell_ps_at(el, self.cell["r"], self.cell["c"])
+        cell = next((c for c in tbl.findall("ROW")[self.cell["r"]].findall("CELL")
+                     if c.get("ColAddr") == str(self.cell["c"])), None)
+        if cell is None:
+            return
+        for p in cell.find("PARALIST").findall("P"):
+            p.set("ParaShape", self._clone_parashape(p.get("ParaShape", "0"), Align=align))
+        self._put_para(self.cell["para"], el)
+        self.log.append(("CellAlign", self.cell["r"], self.cell["c"], align))
+
+    def _cell_ps_at(self, el, r, c):
+        tables = [v for t in el.findall("TEXT") for v in t if v.tag == "TABLE"]
+        return tables[self.cell["k"]], None
+
     def _no_block(fn):
         def run(h):
-            if h.cell_block and h.strict_block:  # 셀 블록 중 칸 이동·문단 나누기·표 나가기 — Cancel 빠짐(검토 P-040 12)
+            if h.cell_block and h.strict_block and not h.block_extend:   # 셀 블록 중 칸 이동 — Cancel 빠짐(검토 P-040 12)
                 raise RuntimeError("fake: cell move while a cell block is active (Cancel missing)")
             return fn(h)
         return run
@@ -648,7 +721,12 @@ class FakeHwp:
                   "TableLowerCell": _no_block(lambda h: h._cell_move(1, 0)),
                   "TableUpperCell": _no_block(lambda h: h._cell_move(-1, 0)),
                   "BreakPara": _no_block(_cell_break), "CloseEx": _no_block(_cell_close),
-                  "TableCellBlock": lambda h: h._cell_block(True), "Cancel": lambda h: h._cell_block(False)}
+                  "TableCellBlock": lambda h: h._cell_block(True), "Cancel": lambda h: h._cell_block(False),
+                  "TableColPageUp": _no_block(lambda h: h.cell.update(r=0, p=0)),
+                  "TableColBegin": _no_block(lambda h: h.cell.update(c=0, p=0)),
+                  "TableCellBlockExtend": lambda h: setattr(h, "block_extend", bool(h.cell_block)),
+                  "TableMergeCell": lambda h: h._cell_merge(),
+                  "ParagraphShapeAlignCenter": lambda h: h._cell_align("Center")}
 
     # -------------------------------------------------------------- 표 서식 흉내 (P-040) — 실측 PoC P-038 A1~A3
     cell_block = False
@@ -759,6 +837,28 @@ class FakeHwp:
                 cell.set("Header", "true" if tc.Header else "false")
             if hasattr(tc, "Width"):
                 cell.set("Width", str(int(tc.Width)))
+        elif hasattr(ps, "TreatAsChar") or "TreatAsChar" in ps.HSet.items:   # 쪽 나눔·배치(P-068 TABLE_FLOAT)
+            v = lambda k: getattr(ps, k) if hasattr(ps, k) else ps.HSet.items.get(k)        # noqa: E731
+            self.log.append(("TableProperty", "float", sorted(k for k in FLOAT_NAMES if v(k) is not None)))
+            if self.float_ignore:              # 음성 대조: 한/글이 속성을 받지 않은 것처럼
+                return True
+            so = tbl.find("SHAPEOBJECT")
+            if so is None:
+                so = ET.Element("SHAPEOBJECT")
+                tbl.insert(0, so)
+            pos = so.find("POSITION")
+            if pos is None:
+                pos = ET.SubElement(so, "POSITION")
+            if v("PageBreak") is not None:
+                tbl.set("PageBreak", ("None", "Table", "Cell")[int(v("PageBreak"))])
+            if v("RepeatHeader") is not None:
+                tbl.set("RepeatHeader", "true" if v("RepeatHeader") else "false")
+            if v("TextWrap") is not None:
+                so.set("TextWrap", ("Square", "TopAndBottom", "BehindText", "InFrontOfText")[int(v("TextWrap"))])
+            for k, names in FLOAT_NAMES.items():
+                if k in ("PageBreak", "RepeatHeader", "TextWrap") or v(k) is None:
+                    continue
+                pos.set(k, names[int(v(k))] if names else ("true" if v(k) else "false") if k in FLOAT_BOOL else str(v(k)))
         else:
             self.log.append(("TableProperty", "table", sorted(k for k in vars(ps) if k.startswith("CellMargin"))))
             im = tbl.find("INSIDEMARGIN")
@@ -768,6 +868,16 @@ class FakeHwp:
                 if hasattr(ps, "CellMargin" + k):
                     im.set(k, str(int(getattr(ps, "CellMargin" + k))))
         self._put_para(self.cell["para"], el)
+        return True
+
+    keep_fail = False                          # 음성 대조: ParagraphShape(다음 문단과 함께)가 False
+    float_ignore = False                       # 음성 대조: 표 쪽 나눔·배치 속성을 받지 않음
+
+    def _para_keep(self, on):
+        """다음 문단과 함께 흉내 — 캐럿 문단 문단 모양 사본에 KeepWithNext(P-068)."""
+        el = self._para_el(self.caret)
+        el.set("ParaShape", self._clone_parashape(el.get("ParaShape", "0"), KeepWithNext="true" if on else "false"))
+        self._put_para(self.caret, el)
         return True
 
     def GetPos(self):

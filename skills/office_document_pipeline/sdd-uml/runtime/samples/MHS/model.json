@@ -1,0 +1,71 @@
+{
+ "schema": "sdd-uml/1",
+ "csci": {"name": "유인헬기 시뮬레이터 스케줄링 및 운용 SW", "abbr": "MHS"},
+ "sources": ["reference/SDD_ref.hwp 4.2.2.1.2·5.1.2 (CLS IO 연동 CSC) — 규격 샘플용 분석 문서"],
+ "doc": {"과제명": "", "작성자": ""},
+ "cscs": [
+  {"name": "CLS IO 연동", "abbr": "CII",
+   "csus": [
+    {"id": "D-MHS-CII-SFR-001", "name": "CLS 연동 송수신",
+     "summary": "CLS 연동 송수신 CSU는 유인헬기 시뮬레이터 호스트 컴퓨터 SIM_HOST CLS 서브 시스템과 CLIO 컴퓨터 CLIO SW(바로텍 제공) 사이에서 UDP 로 조종반력장치 정보가 담긴 CLS IO 데이터를 송수신한다.",
+     "inputs": ["CLIO S/W → CLS IO 계측 데이터 패킷(C2H_DATA), UDP"],
+     "outputs": ["CLS IO 반영 데이터 패킷(H2C_DATA) → CLIO S/W, UDP — 스케줄러 두 주기마다",
+                 "CLS IO 계측 데이터 → SIM_HOST GUI"],
+     "trigger": "SIM_HOST 스케줄러가 cls_model_ 을 거쳐 주기마다 cls_link() 를 부른다",
+     "requirements": ["R-MHS-SFR-1", "R-MHS-SFR-2"],
+     "neighbors": [],
+     "diagram_text": {
+      "act": "소켓을 초기화한 뒤 모의 종료 명령까지 주기마다 CLIO S/W 의 계측 데이터를 받아 GUI 형식으로 바꿔 보내고, 두 주기에 한 번(send_count % 2 == 0) GUI 수정값을 반영한 반영 데이터를 만들어 CLIO S/W 로 보낸다. 소켓 생성에 실패하면 오류를 기록하고 끝낸다.",
+      "seq": "스케줄러가 init_cls() 로 송수신 소켓을 연 뒤(1~3) 주기마다 cls_link() 를 부른다(4). cls_link() 는 downlink_c2h() 로 계측 데이터를 받고(5~9) makeCLStoGUIData() 로 GUI 형식으로 바꾼다(10). 짝수 주기에는 반영 데이터를 만들어 uplink_h2c() 로 보낸다(11~16).",
+      "cls": "cls_uplink 가 계측 데이터(ddata: C2H_DATA)와 반영 데이터(udata: H2C_DATA)를 가지고, 소켓 송수신은 UDP_Module 에 맡긴다."
+     },
+     "constraints": {"입력조건": "", "오류, 예외처리": "", "입력에 대한 응답 및 응답시간": "", "메모리 사용": "", "데이터 전송방법": "UDP", "인터럽트 처리조건": ""}
+    },
+    {"id": "D-MHS-CII-SFR-002", "name": "Switch IO 연동 수신",
+     "summary": "Switch IO 연동 수신 CSU는 SIM_HOST CLS 서브 시스템에서 CLIO 컴퓨터 CLIO SW(바로텍 제공)로부터 UDP 로 유인헬기 시뮬레이터 조종간 및 APMS 의 Switch 정보가 담긴 CLS IO 데이터를 수신한다.",
+     "requirements": ["R-MHS-SFR-1"],
+     "neighbors": ["cls_uplink"]
+    }
+   ],
+   "classes": [
+    {"name": "cls_uplink", "csu": "D-MHS-CII-SFR-001", "kind": "class", "source": "cls_uplink.c",
+     "attributes": [
+      {"vis": "+", "name": "m_send_socket", "type": "int", "desc": "udp 통신을 위한 socket 생성 정보"},
+      {"vis": "+", "name": "ddata", "type": "C2H_DATA", "desc": "CLS IO 계측 데이터(CLIO S/W → CLS IO 연동 CSC)"},
+      {"vis": "+", "name": "udata", "type": "H2C_DATA", "desc": "CLS IO 반영 데이터(CLS IO 연동 CSC → CLIO S/W)"}],
+     "operations": [
+      {"vis": "+", "name": "init_cls", "ret": "void", "desc": "CLS IO 연동 CSC 와 CLIO S/W 사이 통신 소켓 초기화"},
+      {"vis": "+", "name": "uplink_h2c", "ret": "void", "desc": "CLS IO 반영 데이터를 CLIO S/W 로 전송"},
+      {"vis": "+", "name": "downlink_c2h", "ret": "int", "desc": "CLIO S/W 로부터 CLS IO 계측 데이터 수신"},
+      {"vis": "+", "name": "makeUplinkData", "params": [{"name": "dest", "type": "H2C_DATA*"}], "ret": "void", "desc": "갱신된 CLS IO 반영 데이터 생성"},
+      {"vis": "+", "name": "makeGUItoCLSData", "params": [{"name": "dst", "type": "H2C_DATA*"}, {"name": "src", "type": "CLS_UPLINK_DATA"}], "ret": "void", "desc": "SIM_HOST GUI 에서 수정된 데이터를 CLS IO 반영 데이터에 반영"},
+      {"vis": "+", "name": "makeCLStoGUIData", "params": [{"name": "dst", "type": "CLS_DOWNLINK_DATA*"}, {"name": "src", "type": "C2H_DATA"}], "ret": "void", "desc": "CLS IO 계측 데이터를 SIM_HOST GUI 형태로 변환"},
+      {"vis": "+", "name": "send_cls_packet", "params": [{"name": "sock", "type": "int"}, {"name": "buf", "type": "char*"}, {"name": "len", "type": "int"}], "ret": "void", "desc": "CLS IO 반영 데이터 패킷을 CLIO S/W 에 송신"},
+      {"vis": "+", "name": "rcv_cls_packet", "params": [{"name": "sock", "type": "int"}, {"name": "buf", "type": "char*"}, {"name": "len", "type": "int"}], "ret": "int", "desc": "CLS IO 계측 데이터 패킷을 CLIO S/W 로부터 수신"},
+      {"vis": "+", "name": "cls_link", "ret": "void", "desc": "CLS IO 연동 CSC 와 CLIO S/W 사이 데이터 송수신·반영",
+       "detail": {"caller": "cls_model_", "source_file": "cls_uplink.c", "inputs": ["없음 — MDF input parameter 는 shared memory 에서 읽는다"], "outputs": "void",
+                  "steps": ["1) shared memory 에서 MDF 에 정의한 input parameter 를 받는다.",
+                            "2) downlink_c2h(rcv_cls_packet)로 CLIO S/W 의 CLS IO 계측 데이터 패킷을 받는다.",
+                            "3) makeCLStoGUIData 로 계측 데이터를 SIM_HOST GUI 형태로 바꿔 보낸다.",
+                            "4) send_count++ % 2 == 0 이면 makeGUItoCLSData·makeUplinkData 로 반영 데이터를 만든다.",
+                            "5) uplink_h2c(send_cls_packet)로 반영 데이터 패킷을 CLIO S/W 에 보낸다."]}}
+     ]},
+    {"name": "C2H_DATA", "csu": "D-MHS-CII-SFR-001", "kind": "struct", "desc": "CLS IO 계측 데이터 구조"},
+    {"name": "H2C_DATA", "csu": "D-MHS-CII-SFR-001", "kind": "struct", "desc": "CLS IO 반영 데이터 구조"},
+    {"name": "UDP_Module", "csu": "D-MHS-CII-SFR-001", "kind": "class",
+     "attributes": [{"vis": "+", "name": "m_SendSocketAddr", "type": "sockaddr_in", "desc": "송신할 목표 IP 정보"}],
+     "operations": [
+      {"vis": "+", "name": "open_send_socket", "ret": "void", "desc": "송신 목적의 socket 생성"},
+      {"vis": "+", "name": "open_recv_socket", "ret": "void", "desc": "수신 목적의 socket 생성"},
+      {"vis": "+", "name": "send_packet", "params": [{"name": "sock", "type": "int"}, {"name": "buf", "type": "char*"}, {"name": "len", "type": "int"}], "ret": "void", "desc": "연결된 socket 으로 데이터 패킷 송신"},
+      {"vis": "+", "name": "recv_packet", "params": [{"name": "sock", "type": "int"}, {"name": "buf", "type": "char*"}, {"name": "len", "type": "int"}], "ret": "int", "desc": "연결된 socket 에서 데이터 패킷 수신"}
+     ]}
+   ],
+   "relations": [
+    {"from": "cls_uplink", "to": "C2H_DATA", "type": "composition", "label": "ddata", "from_mult": "1", "to_mult": "1"},
+    {"from": "cls_uplink", "to": "H2C_DATA", "type": "composition", "label": "udata", "from_mult": "1", "to_mult": "1"},
+    {"from": "cls_uplink", "to": "UDP_Module", "type": "dependency"}
+   ]
+  }
+ ]
+}

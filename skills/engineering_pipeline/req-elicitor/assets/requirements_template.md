@@ -14,7 +14,7 @@
 - Acceptance Criteria:
     Given ,
     When  ,
-    Then  (numeric threshold)
+    Then  (observable result; numeric bound when applicable)
 - Tests:
     Unit:        tests/unit/test_.py
     Integration: tests/integration/test__integration.py
@@ -40,7 +40,7 @@
 - Acceptance Criteria:
     Given ,
     When  ,
-    Then  (numeric threshold)
+    Then  (observable result; numeric bound when applicable)
 - Tests:
     Unit:        tests/unit/test_.py
     Integration: tests/integration/test__integration.py

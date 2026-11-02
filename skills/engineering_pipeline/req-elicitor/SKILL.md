@@ -3,7 +3,7 @@ name: req-elicitor
 description: >
   Executes core-engineering Stages 1–4: transforms a natural-language problem description
   into four structured design artifacts — problem_statement.md, clarification_log.md,
-  assumptions_and_constraints.md, and requirements.md (REQ Blocks with numeric
+  assumptions_and_constraints.md, and requirements.md (REQ Blocks with observable
   Given/When/Then acceptance criteria). This is the mandatory entry point for every
   new core-engineering project. Trigger whenever the user describes a problem they want
   to design or engineer, says things like "문제 정의해줘", "요구사항 뽑아줘", "REQ 써줘",
@@ -59,17 +59,16 @@ Use the template in `assets/problem_statement_template.md`.
 
 ### Phase B — Stage 2: Clarification (interactive — ask the user)
 
-Before writing any further artifacts, surface ambiguities.
+Reuse answers already available in the request and project. Ask only questions whose answers materially affect scope, acceptance, permissions, or a dependent step; group the essential questions. Continue independent work with explicit reversible assumptions.
 
-Generate 4–8 targeted questions focused on:
+Possible questions focus on:
 - **Numeric thresholds** not yet stated ("what latency is acceptable?", "how large is the dataset?")
 - **Boundary conditions** ("what happens if input is empty / malformed?")
 - **Stakeholder constraints** ("is there a hard deadline?", "GPU available?")
 - **Scope boundaries** ("is X in scope or out?")
 
-Present the questions clearly and **wait for the user's answers** before continuing.
-Draft `clarification_log.md` using `assets/clarification_log_template.md` once answers are received.
-Mark unanswered items as `[UNRESOLVED]`.
+Wait for required answers before dependent work. A worker returns required questions to the main agent rather than asking the user or stopping unrelated tasks.
+Record available answers and relevant assumptions in `clarification_log.md` using `assets/clarification_log_template.md`. Mark remaining questions `[UNRESOLVED]`; do not invent answers.
 
 **Output:** `clarification_log.md`
 
@@ -80,7 +79,7 @@ Mark unanswered items as `[UNRESOLVED]`.
 Synthesize the clarification answers into `assumptions_and_constraints.md`.
 Use `assets/assumptions_constraints_template.md`.
 
-- Constraints: performance, memory, accuracy, regulations — each with a numeric bound.
+- Constraints: performance, memory, accuracy, regulations — use numeric bounds where meaningful, or explicit boolean, format, set-membership, and procedural conditions.
 - Boundary Conditions: min/max input ranges, extreme cases.
 - Assumptions: anything assumed but not confirmed → mark as `Unvalidated`.
 
@@ -93,12 +92,13 @@ Use `assets/assumptions_constraints_template.md`.
 Write `requirements.md` containing one REQ Block per distinct functional or non-functional requirement.
 
 **Critical rules for REQ blocks:**
-- Every Acceptance Criterion must be **Given / When / Then** format with a **numeric threshold**.
+- Every Acceptance Criterion must use filled **Given / When / Then** clauses with an **observable result**. Use numeric thresholds for quantitative requirements; booleans, exact formats, set membership, and specified errors are valid results too.
   - Bad: "Then the response is fast"
   - Good: "Then response time ≤ 200 ms at the 95th percentile under 100 concurrent users"
-- I/O contracts must specify **type, unit, and range**.
-- Tests field must name concrete test types (unit / integration / E2E) with placeholder paths.
-- Start numbering at REQ-001 and increment sequentially.
+  - Good: "Then the original file bytes remain unchanged and the command returns a conflict error"
+- I/O contracts specify **type** and applicable unit, shape, range, schema, or valid-value set. Mark irrelevant fields N/A with a reason.
+- Tests name relevant unit, integration, or E2E methods and intended paths; mark inapplicable levels N/A rather than inventing work.
+- Reuse existing REQ IDs; allocate unique IDs using the project's convention. For a new document, start at REQ-001.
 - Separate functional REQs from non-functional REQs with a section heading.
 
 Use the template in `assets/requirements_template.md` for each block.
@@ -135,16 +135,16 @@ Next step → run /if-designer with rd/requirements.md as input (Stage 5–6).
 ```
 
 **Gate G1 — Unresolved-clarification check (before handoff):**
-- If any `[UNRESOLVED]` item in `clarification_log.md` affects a **numeric threshold or I/O range** of a REQ, mark that REQ `[GATE-BLOCKED: Q-##]` and report `Gate G1: BLOCKED` — if-designer must not proceed on blocked REQs.
-- `[UNRESOLVED]` items that affect no numeric criterion → `Gate G1: PASS (WARN: N unresolved)` and carry the list forward in the handoff message.
+- If an `[UNRESOLVED]` item prevents defining or safely meeting a REQ's acceptance condition, I/O contract, required permission, or scope, mark the affected REQ `[GATE-BLOCKED: Q-##]`. Hold only its dependent work; independent accepted REQs may proceed.
+- Other unresolved items → `Gate G1: PASS (WARN: N unresolved)` with assumptions and a revisit condition in the handoff. Numeric and non-numeric criteria use the same blocking test.
 
 ---
 
 ## Quality Checklist
 
 Before finishing, verify:
-- [ ] Every REQ has a numeric threshold in its acceptance criteria
-- [ ] All I/O types are named with type + unit + range
+- [ ] Every REQ has an observable acceptance result, with numeric bounds where applicable
+- [ ] I/O types and applicable contract fields are explicit; irrelevant fields are marked N/A
 - [ ] All assumptions are listed as `Unvalidated`
 - [ ] No REQ is ambiguous about what "done" looks like
-- [ ] REQ IDs are sequential and unique
+- [ ] REQ IDs are unique and preserve the project's existing allocation convention

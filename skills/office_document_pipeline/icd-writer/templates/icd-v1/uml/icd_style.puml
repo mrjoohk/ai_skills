@@ -1,0 +1,30 @@
+' ============================================================================
+'  ICD 다이어그램 공통 스타일 — ICD 작성 규격 §5 그림 · icd-writer 스킬 배포본(templates/icd-v1/uml)
+'  모든 ICD .puml 은 둘째 줄에 !include icd_style.puml 을 둔다. 이 파일은 고치지 않는다(도구가 지문을 대조한다).
+'  SDD 공통 스타일(sdd_style.puml, SDD-UML v1.0)과 같은 값 + ICD 그림(구성도·망 구성도·송수신 절차·상태도)용 값.
+'  도구: plantuml 1.2022.12 (SDD 와 같은 jar)
+' ============================================================================
+skinparam dpi 200
+skinparam defaultFontName "Malgun Gothic"
+skinparam defaultFontSize 13
+skinparam shadowing false
+skinparam monochrome true
+skinparam roundCorner 8
+skinparam ArrowColor black
+skinparam ArrowThickness 1
+skinparam padding 2
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam style strictuml
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+skinparam maxMessageSize 120
+skinparam sequenceReferenceBackgroundColor white
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam componentStyle rectangle
+skinparam rectangleBorderThickness 1
+skinparam stereotypeFontSize 11
+skinparam stateBackgroundColor white
+hide circle
+hide empty members

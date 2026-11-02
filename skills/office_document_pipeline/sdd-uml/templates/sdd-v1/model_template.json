@@ -1,0 +1,40 @@
+{
+ "schema": "sdd-uml/1",
+ "csci": {"name": "<CSCI명>", "abbr": "<CSCI약어>"},
+ "sources": ["<입력 소스코드 폴더 또는 파일>", "<입력 분석 문서.md>"],
+ "doc": {"과제명": "", "작성자": ""},
+ "cscs": [
+  {"name": "<CSC명 — 'CSC' 는 붙이지 않는다>", "abbr": "<CSC약어>",
+   "csus": [
+    {"id": "D-<CSCI약어>-<CSC약어>-SFR-001", "name": "<CSU명 — 'CSU' 는 붙이지 않는다>",
+     "summary": "<CSU명> CSU는 <무엇을> <어떻게> 하여 <결과를> <누구에게> 제공한다.",
+     "inputs": ["<출처> → <데이터>(<형/ICD ID>), <주기·조건>"],
+     "outputs": ["<데이터> → <대상>, <주기·조건>"],
+     "trigger": "<스케줄러 주기 / 이벤트 / 사용자 입력>",
+     "requirements": ["R-<CSCI약어>-SFR-1"],
+     "neighbors": [],
+     "diagram_text": {"act": "", "seq": "", "cls": ""},
+     "constraints": {"입력조건": "", "오류, 예외처리": "", "입력에 대한 응답 및 응답시간": "", "메모리 사용": "", "데이터 전송방법": "", "인터럽트 처리조건": ""}
+    }
+   ],
+   "classes": [
+    {"name": "<클래스명>", "csu": "D-<CSCI약어>-<CSC약어>-SFR-001", "kind": "class", "source": "<소스파일>",
+     "attributes": [{"vis": "-", "name": "<이름>", "type": "<형>", "desc": "<기능>"}],
+     "operations": [
+      {"vis": "+", "name": "<함수명>", "params": [{"name": "<인자>", "type": "<형>", "desc": "<의미·범위>"}], "ret": "<반환형>", "desc": "<기능>",
+       "detail": {"caller": "<모함수명>", "source_file": "<소스파일>", "outputs": "<반환형> — <값의 의미>",
+                  "steps": ["1) <처리 단계>", "2) <처리 단계>"], "errors": "<실패 조건과 처리>", "algorithm": ""}}
+     ]}
+   ],
+   "relations": [{"from": "<클래스>", "to": "<클래스>", "type": "association", "label": "", "from_mult": "1", "to_mult": "*"}]
+  }
+ ],
+ "external_classes": [],
+ "startup": {"power": "<이 CSCI 가 도는 컴퓨터> 전원 인가", "csc": "<처음 구동되는 CSC약어>", "label": "<기동 방식 — 예 systemd 기동>"},
+ "csc_links": [{"from": "<CSC약어>", "to": "<CSC약어>", "label": "<무엇>\n<주기·방식>"},
+               {"from": "<CSC약어>", "to": "<CSC약어>", "label": "<자료>\n(공유메모리)", "data": true}],
+ "interfaces": [{"sw": "<상대 SW 식별자 — 팀 프로파일 sw_ids 또는 external_sw>", "csc": "<이 CSCI 쪽 CSC약어>", "dir": "in|out|both",
+                 "port": "<UDP 40101 처럼 — 상대 모델과 같은 글자>", "data": "<자료>", "rate": "<주기>"}],
+ "external_sw": [{"id": "<과제 밖 장치·SW 식별자>", "name": "<이름>"}],
+ "csci_text": {"struct": "<SW 구성 그림 설명 문단>", "exec": "<실행 개념도 설명 문단>"}
+}

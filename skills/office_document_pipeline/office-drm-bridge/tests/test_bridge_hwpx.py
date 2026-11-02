@@ -381,25 +381,33 @@ class FakeInsert:
 class InsertBase(Base):
     def setUp(self):
         Base.setUp(self)
-        os.makedirs(os.path.join(self.root, "tools", "doc-writer"))
-        os.makedirs(os.path.join(self.root, "tools", "hwpx-drm", "scripts"))
-        self.tool = os.path.join(self.root, "tools", "doc-writer", "insert_doc.py")
-        with open(self.tool, "w") as f:
-            f.write("# fake\n")
-        with open(os.path.join(self.root, "tools", "hwpx-drm", "scripts", "hwpx_api.py"), "w") as f:
+        # 작성 도구는 저장소에 설치된 스킬(.claude/skills/doc-writer/runtime) — 브리지가 보는 skills 폴더를 시험 저장소로 바꾼다
+        self.old_skills = core.SKILLS_DIR
+        self.addCleanup(setattr, core, "SKILLS_DIR", self.old_skills)     # setUp 이 도중에 실패해도 되돌린다
+        core.SKILLS_DIR = os.path.join(self.root, ".claude", "skills")
+        self.runtime = os.path.join(core.SKILLS_DIR, "doc-writer", "runtime")
+        os.makedirs(self.runtime)
+        os.makedirs(os.path.join(core.SKILLS_DIR, "doc-writer", "backends", "hwp", "scripts"))
+        self.tool = os.path.join(self.runtime, "insert_doc.py")
+        for n in ("insert_doc.py", "write_doc.py", "fake_write.py"):
+            with open(os.path.join(self.runtime, n), "w") as f:
+                f.write("# fake\n")
+        with open(os.path.join(core.SKILLS_DIR, "doc-writer", "backends", "hwp", "scripts", "hwpx_api.py"), "w") as f:
             f.write("# fake\n")
         self.spec("output_docs/ins.md", SPEC_OK)
         self.pin_dir = tempfile.mkdtemp(prefix="pin_")
         self.old_pin = core.INSERT_PIN
+        self.addCleanup(setattr, core, "INSERT_PIN", self.old_pin)
         core.INSERT_PIN = os.path.join(self.pin_dir, "insert_pin.json")
         self.write_pin()
 
     def write_pin(self):
         with open(core.INSERT_PIN, "w", encoding="utf-8") as f:
-            json.dump({"dirs": core.insert_fingerprint(self.root)}, f)
+            json.dump({"dirs": core.insert_fingerprint()}, f)
 
     def tearDown(self):
         core.INSERT_PIN = self.old_pin
+        core.SKILLS_DIR = self.old_skills
         shutil.rmtree(self.pin_dir, ignore_errors=True)
         Base.tearDown(self)
 
@@ -502,10 +510,25 @@ class TestHwpxInsertNegative(InsertBase):
             with self.subTest(src=src):
                 self.spec("output_docs/f.md", "##### 절\n![캡션](hwpx:%s#1)\n" % src)
                 self.rejects(req("insert", "reference/form.hwpx", self.args(spec="output_docs/f.md")), contains=why)
+        # 그림 파일 줄(P-053): 저장소 안·허용 확장자·있는 파일만 통과한다.
+        with open(os.path.join(self.root, "reference", "shot.png"), "wb") as f:
+            f.write(b"\x89PNG")
+        self.spec("output_docs/f.md", '##### 절\n1) 단계\n![화면](reference/shot.png "150x42")\n')
+        core.validate_request(raw(req("insert", "reference/form.hwpx", self.args(spec="output_docs/f.md"))), RID, self.root)
+        with open(os.path.join(self.root, "reference", "concept.wmf"), "wb") as f:   # WMF 벡터 그림도(P-078 SUM 그림 1)
+            f.write(b"\x01\x00\x09\x00\x00\x03")
+        self.spec("output_docs/f.md", '##### 절\n1) 단계\n![개념](reference/concept.wmf "125.6x82.4")\n')
+        core.validate_request(raw(req("insert", "reference/form.hwpx", self.args(spec="output_docs/f.md"))), RID, self.root)
+        for path, why in (("../x.png", "저장소 밖"), ("bridge/quarantine/x.png", "입력"), ("reference/doc.xlsx", "확장자"),
+                          ("reference/none.png", "없다"), (".git/a.png", "입력")):
+            with self.subTest(path=path):
+                self.spec("output_docs/f.md", "##### 절\n1) 단계\n![캡션](%s)\n" % path)
+                self.rejects(req("insert", "reference/form.hwpx", self.args(spec="output_docs/f.md")), contains=why)
         # 꼴이 틀린 그림 줄은 거절 — '#' 든 경로·앞 빈칸·크기 쉼표·끝 글자·괄호 안 빈칸(검토 D1-06)
         for line in ("![c](hwpx:reference/form.hwpx#1x/other.hwpx#1)", " ![c](hwpx:reference/form.hwpx#1)",
                      '![c](hwpx:reference/form.hwpx#1 "5,5x3")', "![c](hwpx:reference/form.hwpx#1)。",
-                     "![c]( hwpx:reference/form.hwpx#1)", "글 ](hwpx:reference/form.hwpx#1)", "![c](img/a.png)"):
+                     "![c]( hwpx:reference/form.hwpx#1)", "글 ](hwpx:reference/form.hwpx#1)", "![c](img/a#b.png)",
+                     '![c](reference/shot.png "1,5x3")', "![c]( reference/shot.png)"):
             with self.subTest(line=line):
                 self.spec("output_docs/f.md", "##### 절\n1) 단계\n%s\n" % line)
                 self.rejects(req("insert", "reference/form.hwpx", self.args(spec="output_docs/f.md")), contains="꼴")
@@ -518,12 +541,27 @@ class TestHwpxInsertNegative(InsertBase):
 
     def test_tool_missing(self):
         os.remove(self.tool)
-        self.rejects(req("insert", "reference/form.hwpx", self.args()), contains="tools/doc-writer/insert_doc.py")
+        self.rejects(req("insert", "reference/form.hwpx", self.args()), contains="doc-writer/runtime/insert_doc.py")
+
+    def test_shared_skills_outside_project_keep_explicit_project_root(self):
+        """공용 스킬은 프로젝트 밖에서 읽고, 실제 작업 루트는 명시 인자로 전달한다."""
+        other = tempfile.mkdtemp(prefix="other_")
+        try:
+            shutil.copytree(core.SKILLS_DIR, os.path.join(other, ".claude", "skills"))
+            core.SKILLS_DIR = os.path.join(other, ".claude", "skills")
+            self.write_pin()
+            _, plan = core.validate_request(raw(req("insert", "reference/form.hwpx", self.args())), RID, self.root)
+            cmd = core.build_command(plan, self.root, PY, self.scripts)["cmd"]
+            self.assertEqual(cmd[1], os.path.realpath(os.path.join(core.SKILLS_DIR, "doc-writer/runtime/insert_doc.py")))
+            self.assertIn("--project-root=" + os.path.realpath(self.root), cmd)
+        finally:
+            shutil.rmtree(other, ignore_errors=True)
 
     def test_tool_pin(self):
-        """도구 코드가 배포 때 지문과 다르면 거절(검토 D1-01) — 작업 트리의 도구·hwpx-drm 을 원격으로 고친 뒤 실행 막기."""
+        """도구 코드가 배포 때 지문과 다르면 거절(검토 D1-01) — 설치된 작성기·한/글 backend 를 원격으로 고친 뒤 실행 막기."""
         core.validate_request(raw(req("insert", "reference/form.hwpx", self.args())), RID, self.root)
-        for rel in ("tools/doc-writer/insert_doc.py", "tools/doc-writer/write_doc.py", "tools/hwpx-drm/scripts/hwpx_api.py"):
+        for rel in (".claude/skills/doc-writer/runtime/insert_doc.py", ".claude/skills/doc-writer/runtime/write_doc.py",
+                    ".claude/skills/doc-writer/backends/hwp/scripts/hwpx_api.py"):
             with self.subTest(rel=rel):
                 with open(os.path.join(self.root, rel), "a") as f:
                     f.write("# changed\n")
@@ -594,7 +632,7 @@ class FakePack:
 class TestHwpxFigpack(InsertBase):
     def setUp(self):
         InsertBase.setUp(self)
-        with open(os.path.join(self.root, "tools", "doc-writer", "figure_pack.py"), "w") as f:
+        with open(os.path.join(self.runtime, "figure_pack.py"), "w") as f:
             f.write("# fake\n")
         self.write_pin()
 
@@ -636,24 +674,22 @@ class TestHwpxFigpack(InsertBase):
         self.rejects(req("figpack", "reference/form.hwpx", {"out_dir": "output_docs/pack"}), contains="이미 있다")
 
     def test_pin(self):
-        with open(os.path.join(self.root, "tools", "doc-writer", "figure_pack.py"), "a") as f:
+        with open(os.path.join(self.runtime, "figure_pack.py"), "a") as f:
             f.write("# changed\n")
         self.rejects(req("figpack", "reference/form.hwpx", {"out_dir": "output_docs/pack"}), contains="배포 때와 다르다")
-        os.remove(os.path.join(self.root, "tools", "doc-writer", "figure_pack.py"))
+        os.remove(os.path.join(self.runtime, "figure_pack.py"))
         self.write_pin()
         self.rejects(req("figpack", "reference/form.hwpx", {"out_dir": "output_docs/pack"}), contains="figure_pack.py")
 
 
-_INSERT_CANDIDATES = [os.path.abspath(os.path.join(HERE, "..", "..", "doc-writer", "runtime", "insert_doc.py")),
-                      os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", "tools", "doc-writer", "insert_doc.py"))]
-REAL_INSERT = next((p for p in _INSERT_CANDIDATES if os.path.isfile(p)), _INSERT_CANDIDATES[0])
+REAL_INSERT = os.path.abspath(os.path.join(HERE, "..", "..", "doc-writer", "runtime", "insert_doc.py"))
 
 
 class TestRealInsertCli(InsertBase):
     """브리지 insert 명령줄을 정본 또는 설치된 작성기의 실제 파서로 확인한다."""
     def test_parses(self):
         if not os.path.isfile(REAL_INSERT):
-            self.skipTest("이 저장소에 tools/doc-writer/insert_doc.py 가 없다")
+            self.skipTest("doc-writer/runtime/insert_doc.py 가 없다")
         sys.path.insert(0, os.path.dirname(REAL_INSERT))
         try:
             import insert_doc
@@ -673,7 +709,7 @@ class TestRealFigpackCli(TestHwpxFigpack):
     def test_parses(self):
         real = os.path.join(os.path.dirname(REAL_INSERT), "figure_pack.py")
         if not os.path.isfile(real):
-            self.skipTest("이 저장소에 tools/doc-writer/figure_pack.py 가 없다")
+            self.skipTest("doc-writer/runtime/figure_pack.py 가 없다")
         sys.path.insert(0, os.path.dirname(real))
         try:
             import figure_pack
@@ -835,7 +871,7 @@ class TestHwpxMutations(unittest.TestCase):
         self.mutate("INSERT_FIG_LINE", re.compile(r".*\(hwpx:(.+)#"), TestHwpxInsertNegative, "test_figure_source_restrictions")
 
     def test_M24_insert_pin(self):
-        self.mutate("insert_fingerprint", lambda root: {}, TestHwpxInsertNegative, "test_tool_pin")   # 지문이 코드를 안 보면
+        self.mutate("insert_fingerprint", lambda skills=None: {}, TestHwpxInsertNegative, "test_tool_pin")   # 지문이 코드를 안 보면
 
     def test_M21_insert_fail_reason_hidden(self):
         self.mutate("STATUS_PREFIX_INSERT", core.STATUS_PREFIX_INSERT + ("FAIL",), TestHwpxInsert,
@@ -861,6 +897,12 @@ class TestHwpxMutations(unittest.TestCase):
     def test_M28_images_out_dir(self):
         self.mutate("check_out_dir", lambda root, d: os.path.realpath(os.path.join(root, d)), TestHwpxImages, "test_rejects")
 
+    def test_M29_insert_image_files(self):
+        import re
+        self.mutate("INSERT_IMG_LINE", re.compile(r"^!\[[^\]]*\]\((.+)\)"), TestHwpxInsertNegative,
+                    "test_figure_source_restrictions")
+        self.mutate("IMG_EXT", {".png", ".xlsx"}, TestHwpxInsertNegative, "test_figure_source_restrictions")
+
     def test_M18_md_dir_per_request(self):
         """읽기 결과 폴더가 요청마다 달라야 한다(같으면 같은 이름의 .md 가 서로 덮어쓴다)."""
         src = open(os.path.join(HERE, "..", "scripts", "bridge_core.py"), encoding="utf-8").read()
@@ -880,3 +922,642 @@ class TestHwpxMutations(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+WRITE_SPEC = '''# 시험 문서 명세
+
+```json
+{"template": "output_docs/templates/t.hwpx", "out": "output_docs/W/W.hwpx", "table_style": "output_docs/W/ts.json",
+ "keys": {"{{과제명}}": "과제"}}
+```
+
+# 개요
+본문 SECRET-BODY
+![그림 하나](output_docs/W/fig.png "80x40")
+'''
+
+
+class FakeWrite:
+    """fake_write.py·write_doc.py 흉내: 게이트는 결과 JSON, 쓰기는 out·보고·결과 md(출력 옆)를 만든다."""
+    def __init__(self, rc=0, protect=True, gate_fail=(), modeled=False, make_out=True):
+        self.calls, self.rc, self.protect, self.gate_fail, self.modeled, self.make_out = [], rc, protect, set(gate_fail), modeled, make_out
+
+    def __call__(self, cmd, timeout):
+        self.calls.append((cmd, timeout))
+        if cmd[1].endswith("fake_write.py"):
+            checks = {"spec": {"template_modeled": self.modeled},
+                      "pictures=True": {"ok": True, "numbers_in_order": "pictures=True.numbers_in_order" not in self.gate_fail},
+                      "pictures=False": {"ok": True}, "newnum_ignored": {"fail_closed": True}}
+            with open(cmd[3], "w", encoding="utf-8") as f:
+                json.dump({"tool": core.FAKE_MARK, "all_ok": False, "checks": checks, "text": "SECRET-BODY"}, f)
+            return 1, "SECRET-BODY\n"
+        spec = open(cmd[2], encoding="utf-8").read()
+        head = json.loads(spec.split("```json", 1)[1].split("```", 1)[0])
+        root = cmd[2].split(os.sep + "bridge" + os.sep)[0]
+        out = os.path.join(root, *head["out"].split("/"))
+        with open(os.path.splitext(out)[0] + ".write_report.md", "w", encoding="utf-8") as f:
+            f.write("# 문서 작성 보고 SECRET-BODY\n")
+        if self.make_out and self.rc in (0, 1):
+            with open(out, "wb") as f:
+                f.write((b"BMS DocuRay" if self.protect else b"PK\x03\x04") + b"....")
+            os.makedirs(os.path.join(os.path.dirname(out), "md"), exist_ok=True)
+            with open(os.path.join(os.path.dirname(out), "md", "W.md"), "w", encoding="utf-8") as f:
+                f.write("SECRET-BODY\n")
+        line = "OK — %s" % head["out"] if self.rc == 0 else "FAIL — 대조 SECRET-BODY"
+        return self.rc, "SECRET-BODY 진행\n%s\n보고: output_docs/W/W.write_report.md\n" % line
+
+
+class TestHwpxWrite(InsertBase):
+    """write(v1.3): 내용 명세 → 가짜 쓰기 게이트 → write_doc. 보고·결과 md 는 quarantine 으로."""
+    def setUp(self):
+        InsertBase.setUp(self)
+        os.makedirs(os.path.join(self.root, "output_docs", "templates"))
+        os.makedirs(os.path.join(self.root, "output_docs", "W"))
+        with open(os.path.join(self.root, "output_docs", "templates", "t.hwpx"), "wb") as f:
+            f.write(b"BMS DocuRay....")
+        with open(os.path.join(self.root, "output_docs", "W", "ts.json"), "w") as f:
+            f.write("{}")
+        self.spec("output_docs/W/W_spec.md", WRITE_SPEC)
+
+    def wreq(self, args=None, path="output_docs/W/W_spec.md"):
+        return req("write", path, args or {})
+
+    def test_gate_then_write(self):
+        res, rn = self.run_req(self.wreq(), FakeWrite())
+        self.assertEqual(res["status"], "ok", res)
+        (gate, gt), (cmd, wt) = rn.calls
+        self.assertTrue(gate[1].endswith(os.path.join("runtime", "fake_write.py")) and "--dummy" in gate)
+        self.assertIn("--project-root=" + os.path.realpath(self.root), gate)
+        self.assertIn("--project-root=" + os.path.realpath(self.root), cmd)
+        self.assertEqual(gt, core.FAKE_TIMEOUT_SEC)
+        self.assertTrue(cmd[1].endswith(os.path.join("runtime", "write_doc.py")))
+        self.assertEqual(wt, core.WRITE_TIMEOUT_SEC)
+        self.assertIn("--timeout=%d" % core.WRITE_COM_TIMEOUT, cmd)
+        self.assertIn("--protection=required", cmd)             # 보호 템플릿 → 보호 저장 필수
+        self.assertEqual(gate[2], cmd[2])
+        self.assertTrue(cmd[2].endswith("%s_spec.md" % RID) and os.sep + "work" + os.sep in cmd[2])
+        self.assertFalse(os.path.exists(cmd[2]))                # 명세 사본은 지운다
+        paths = [o["path"] for o in res["outputs"]]
+        self.assertIn("output_docs/W/W.hwpx", paths)
+        for n in ("%s_write_report.md", "%s_write.md", "%s_fake.json"):
+            self.assertIn("bridge/quarantine/" + n % RID, paths)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "output_docs", "W", "W.write_report.md")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "output_docs", "W", "md", "W.md")))
+        self.assertTrue(res["drm_signature"] and res["protection_required"])
+        self.assertEqual(res["gate"], {"exit_code": 1, "ok": True, "failed": [], "template_modeled": False})
+        self.assertIn("spec_sha256", res)
+        self.assertNotIn("SECRET-BODY", json.dumps(res, ensure_ascii=False))
+
+    def test_gate_failure_never_starts_hwp(self):
+        rn = FakeWrite(gate_fail={"pictures=True.numbers_in_order"})
+        res, _ = self.run_req(self.wreq(), rn)
+        self.assertEqual(res["status"], "error")
+        self.assertEqual(len(rn.calls), 1)
+        self.assertEqual(res["gate"]["failed"], ["pictures=True.numbers_in_order"])
+        self.assertFalse(os.path.exists(os.path.join(self.root, "output_docs", "W", "W.hwpx")))
+        self.assertEqual([o["path"] for o in res["outputs"]], ["bridge/quarantine/%s_fake.json" % RID])
+
+    def test_gate_without_result_fails(self):
+        def no_json(cmd, timeout):
+            return 2, "명세 오류"
+        res, _ = self.run_req(self.wreq(), no_json)
+        self.assertEqual(res["status"], "error")
+        self.assertFalse(res["gate"]["ok"])
+
+    def test_plain_template(self):
+        with open(os.path.join(self.root, "output_docs", "templates", "t.hwpx"), "wb") as f:
+            f.write(b"PK\x03\x04....")
+        res, rn = self.run_req(self.wreq(), FakeWrite(protect=False))
+        self.assertEqual(res["status"], "ok", res)
+        self.assertIn("--protection=preserve", rn.calls[1][0])
+        os.remove(os.path.join(self.root, "output_docs", "W", "W.hwpx"))
+        res, rn = self.run_req(req("write", "output_docs/W/W_spec.md", {"protection": "required", "no_pictures": True}, rid=RID2),
+                               FakeWrite(protect=False))
+        self.assertEqual(res["status"], "error", res)              # 보호 필수인데 평문 → 격리
+        self.assertIn("--no-pictures", rn.calls[1][0])
+        self.assertTrue(any("plaintext_out" in o["path"] for o in res["outputs"]))
+
+    def test_failed_write_quarantines_and_moves_report(self):
+        res, _ = self.run_req(self.wreq(), FakeWrite(rc=1))
+        self.assertEqual(res["status"], "error")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "output_docs", "W", "W.hwpx")))
+        self.assertTrue(any(o["path"] == "bridge/quarantine/%s_write_report.md" % RID for o in res["outputs"]))
+        self.assertEqual(res["exit_meaning"], core.HWPX_EXIT[1])
+
+    def test_rejects(self):
+        head = '```json\n{"template": "output_docs/templates/t.hwpx", "out": "output_docs/W/W.hwpx"}\n```\n# 개요\n'
+        cases = (
+            ("output_docs/W/a.txt", None, "확장자"),
+            ("output_docs/W/n.md", "# 머리 없음\n", "json 머리"),
+            ("output_docs/W/o1.md", head.replace("output_docs/W/W.hwpx", "reference/W.hwpx"), "아래에만"),
+            ("output_docs/W/o2.md", head.replace("output_docs/W/W.hwpx", "output_docs/W/ts.json"), "확장자"),
+            ("output_docs/W/o3.md", head.replace("output_docs/W/W.hwpx", "../W.hwpx"), "저장소 밖"),
+            ("output_docs/W/t1.md", head.replace("output_docs/templates/t.hwpx", "output_docs/templates/none.hwpx"), "파일이 없다"),
+            ("output_docs/W/t2.md", head.replace("output_docs/templates/t.hwpx", "../t.hwpx"), "저장소 밖"),
+            ("output_docs/W/t3.md", head.replace("output_docs/templates/t.hwpx", "bridge/quarantine/x.hwpx"), "입력으로"),
+            ("output_docs/W/s1.md", head.replace('"out"', '"table_style": "output_docs/W/none.json", "out"'), "table_style"),
+            ("output_docs/W/p1.md", head.replace('"out"', '"profile": "../x/profile.json", "out"'), "profile"),
+            ("output_docs/W/p2.md", head.replace('"out"', '"protection": "off", "out"'), "protection"),
+            ("output_docs/W/f1.md", head + '![그림](../x.png "80x40")\n', "저장소 밖"),
+            ("output_docs/W/f2.md", head + '![그림](output_docs/W/x.exe)\n', "확장자"),
+            ("output_docs/W/f3.md", head + '![그림](bridge/quarantine/x.png)\n', "입력으로"),
+        )
+        self.spec("output_docs/W/x.exe", "x")
+        for path, text, why in cases:
+            with self.subTest(path=path):
+                if text is not None:
+                    self.spec(path, text)
+                elif path.endswith(".txt"):
+                    self.spec(path, "x")
+                self.rejects(self.wreq(path=path), contains=why)
+        os.makedirs(os.path.join(self.root, "reference"), exist_ok=True)
+        self.spec("reference/x.md", head)
+        self.rejects(self.wreq(path="reference/x.md"), contains="아래 .md")
+        self.rejects(self.wreq({"force": True}), contains="허용하지")
+        with open(os.path.join(self.root, "output_docs", "W", "W.hwpx"), "wb") as f:
+            f.write(b"x")
+        self.rejects(self.wreq(), contains="이미 있다")
+
+    def test_missing_figure_is_left_to_writer(self):
+        """없는 그림(크기 따옴표가 둥근 따옴표라 경로에 붙은 꼴 포함)은 작성기가 자리 표시로 둔다 — 브리지는 경로만 본다."""
+        self.spec("output_docs/W/W_spec.md", WRITE_SPEC.replace('"80x40"', '\u201c80x40\u201d'))
+        res, _ = self.run_req(self.wreq(), FakeWrite())
+        self.assertEqual(res["status"], "ok", res)
+
+    def test_pin_and_tools(self):
+        with open(os.path.join(self.runtime, "write_doc.py"), "a") as f:
+            f.write("# changed\n")
+        self.rejects(self.wreq(), contains="배포 때와 다르다")
+        os.remove(os.path.join(self.runtime, "fake_write.py"))
+        self.write_pin()
+        self.rejects(self.wreq(), contains="fake_write.py")
+
+    def test_rejected_never_calls_runner(self):
+        rn = FakeWrite()
+        res, _ = self.run_req(self.wreq(path="output_docs/W/none.md"), rn)
+        self.assertEqual(res["status"], "rejected")
+        self.assertEqual(rn.calls, [])
+
+
+class TestRealWriteCli(TestHwpxWrite):
+    """브리지 write 명령줄을 스킬 작성기(write_doc·fake_write)의 실제 인자 꼴로 확인한다."""
+    def test_parses(self):
+        real = os.path.join(os.path.dirname(REAL_INSERT), "write_doc.py")
+        if not os.path.isfile(real):
+            self.skipTest("doc-writer/runtime/write_doc.py 가 없다")
+        res, rn = self.run_req(self.wreq({"no_pictures": True}), FakeWrite())
+        src = open(real, encoding="utf-8").read()
+        for flag in ("--timeout", "--protection", "--no-pictures"):
+            self.assertIn('ap.add_argument("%s"' % flag, src)
+        fake = open(os.path.join(os.path.dirname(real), "fake_write.py"), encoding="utf-8").read()
+        self.assertIn('"--dummy"', fake)
+        self.assertEqual(rn.calls[0][0][4:], ["--dummy", "--project-root=" + os.path.realpath(self.root)])
+
+
+class TestShippedPin(unittest.TestCase):
+    """스킬과 함께 싣는 insert_pin.json 이 같은 skills 폴더의 doc-writer 작성 도구 지문과 같다 — 설치 직후 write·insert·figpack 이
+    돈다. 작성 도구를 고치면 이 시험이 실패한다: 검토 뒤 bridge_core.write_pin() 으로 다시 적는다."""
+    def test_pin_matches_installed_tools(self):
+        if not os.path.isdir(os.path.join(core.SKILLS_DIR, "doc-writer", "runtime")):
+            self.skipTest("같은 skills 폴더에 doc-writer/runtime 이 없다")
+        with open(core.INSERT_PIN, encoding="utf-8") as f:
+            pin = json.load(f)["dirs"]
+        cur = core.insert_fingerprint()        # 이 skills 폴더에 설치된 도구 폴더만 — 설치하지 않은 sdd-uml·icd-writer 는 빠진다(P-101)
+        self.assertEqual({k: pin.get(k) for k in cur}, cur)
+        self.assertTrue(set(cur) <= set(pin))  # 라이브러리 지문에는 다른 파이프라인의 도구 폴더가 더 있을 수 있다(그 연산은 도구가 없어 거절)
+
+
+# ---------------------------------------------------------------------------- sdd: SDD 4·5장 그림·검사·명세(sdd-uml 스킬)
+SDD_MODEL = {"schema": "sdd-uml/1", "profile": "sdd-v1-common", "csci": {"name": "가", "abbr": "ABC"}, "cscs": []}
+
+
+class FakeSdd:
+    """sdd_uml.py 흉내: all 이면 --out 명세·보고·img/ 그림을 만들고 요약 줄을 낸다."""
+    def __init__(self, rc=0):
+        self.calls, self.timeouts, self.rc = [], [], rc
+
+    def __call__(self, cmd, timeout):
+        self.calls.append(cmd)
+        self.timeouts.append(timeout)
+        if cmd[2] == "merge":                                       # 전체 실행 개념도(P-084): --out 폴더에 보고·원본·그림
+            out = [c.split("=", 1)[1] for c in cmd if c.startswith("--out=")][0]
+            os.makedirs(os.path.join(out, "img"), exist_ok=True)
+            os.makedirs(os.path.join(out, "uml"), exist_ok=True)
+            for n, b in (("sdd_uml_merge_report.json", b"{}"), (os.path.join("uml", "EXEC_ALL.puml"), b"@startuml"),
+                         (os.path.join("img", "EXEC_ALL.png"), b"\x89PNG")):
+                with open(os.path.join(out, n), "wb") as f:
+                    f.write(b)
+        if cmd[2] == "all":
+            opts = {c.split("=", 1)[0]: c.split("=", 1)[1] for c in cmd if c.startswith("--") and "=" in c}
+            md = os.path.dirname(cmd[3])
+            with open(opts["--out"], "w", encoding="utf-8") as f:
+                f.write("# 가 SDD 명세 — sdd_uml.py build 가 만든다(손으로 고치지 않는다)\n")
+            with open(os.path.join(md, "sdd_uml_report.json"), "w", encoding="utf-8") as f:
+                f.write("{}")
+            os.makedirs(os.path.join(md, "img"), exist_ok=True)
+            with open(os.path.join(md, "img", "D-ABC-X-SFR-001_ACT.png"), "wb") as f:
+                f.write(b"\x89PNG")
+        return self.rc, "sdd-uml %s — %s\n  작성 필요 3건\n" % (cmd[2], "OK" if self.rc == 0 else "FAIL(%d)" % self.rc)
+
+
+class SddBase(InsertBase):
+    def setUp(self):
+        InsertBase.setUp(self)
+        rt = os.path.join(core.SKILLS_DIR, "sdd-uml", "runtime")
+        be = os.path.join(core.SKILLS_DIR, "sdd-uml", "backends", "plantuml", "scripts")
+        os.makedirs(rt)
+        os.makedirs(be)
+        for p in (os.path.join(rt, "sdd_uml.py"), os.path.join(be, "plantuml_backend.py")):
+            with open(p, "w") as f:
+                f.write("# fake\n")
+        self.write_pin()
+        self.model("output_docs/SDD/ABC/model.json", SDD_MODEL)
+        for k in core.SDD_ENV_BLOCK:
+            old = os.environ.pop(k, None)
+            if old is not None:
+                self.addCleanup(os.environ.__setitem__, k, old)
+
+    def model(self, rel, d):
+        p = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        return rel
+
+    def sreq(self, args=None, path="output_docs/SDD/ABC/model.json"):
+        return req("sdd", path, args or {})
+
+
+class TestSdd(SddBase):
+    def test_all_command_outputs_and_tail(self):
+        res, rn = self.run_req(self.sreq(), FakeSdd())
+        self.assertEqual(res["status"], "ok", res)
+        cmd = rn.calls[0]
+        self.assertEqual(cmd[1], os.path.realpath(os.path.join(core.SKILLS_DIR, "sdd-uml", "runtime", "sdd_uml.py")))
+        self.assertEqual(cmd[2:4], ["all", os.path.realpath(os.path.join(self.root, "output_docs/SDD/ABC/model.json"))])
+        self.assertIn("--strict-text", cmd)
+        self.assertIn("--profile=sdd-v1-common", cmd)                     # 모델의 profile
+        self.assertTrue(any(c.endswith(os.path.join("ABC", "ABC_SDD45_spec.md")) for c in cmd if c.startswith("--out=")))
+        self.assertEqual(rn.timeouts, [core.SDD_TIMEOUT_SEC])
+        paths = {o["path"] for o in res["outputs"]}
+        self.assertIn("output_docs/SDD/ABC/ABC_SDD45_spec.md", paths)
+        self.assertIn("output_docs/SDD/ABC/sdd_uml_report.json", paths)
+        self.assertIn("output_docs/SDD/ABC/img/D-ABC-X-SFR-001_ACT.png", paths)
+        self.assertIn("작성 필요 3건", res["stdout_tail"])
+        self.assertEqual(res["exit_meaning"], core.SDD_EXIT[0])
+        self.assertFalse(res["protection_required"])
+
+    def test_rerun_overwrites_own_spec_only(self):
+        self.run_req(self.sreq(), FakeSdd())
+        res, _ = self.run_req(self.sreq(), FakeSdd())                       # sdd 가 만든 명세는 다시 쓴다
+        self.assertEqual(res["status"], "ok", res)
+        with open(os.path.join(self.root, "output_docs/SDD/ABC/ABC_SDD45_spec.md"), "w", encoding="utf-8") as f:
+            f.write("# 손으로 쓴 명세\n")
+        self.rejects(self.sreq(), contains="sdd 가 만든 명세가 아니다")
+
+    def test_doctor_and_args(self):
+        res, rn = self.run_req(self.sreq({"step": "doctor", "profile": "sdd-v1"}), FakeSdd())
+        self.assertEqual(res["status"], "ok", res)
+        self.assertEqual(rn.calls[0][2:], ["doctor", os.path.realpath(os.path.join(self.root, "output_docs/SDD/ABC/model.json")),
+                                           "--profile=sdd-v1", "--project-root=" + os.path.realpath(self.root)])
+        res, rn = self.run_req(self.sreq({"relayout": True, "out": "output_docs/SDD/ABC/ABC_r2_spec.md"}), FakeSdd())
+        self.assertIn("--relayout", rn.calls[0])
+        self.assertTrue(any(c.endswith("ABC_r2_spec.md") for c in rn.calls[0]))
+
+    def test_merge(self):                                           # P-084 — 팀원 모델을 모아 전체 실행 개념도
+        self.model("output_docs/SDD/OIG/model.json", dict(SDD_MODEL, csci={"name": "영상", "abbr": "OIG"}))
+        args = {"step": "merge", "models": ["output_docs/SDD/OIG/model.json"], "merge_out": "output_docs/SDD/ALL"}
+        res, rn = self.run_req(self.sreq(args), FakeSdd())
+        self.assertEqual(res["status"], "ok", res)
+        r = os.path.realpath
+        self.assertEqual(rn.calls[0][2:6], ["merge", r(os.path.join(self.root, "output_docs/SDD/ABC/model.json")),
+                                            r(os.path.join(self.root, "output_docs/SDD/OIG/model.json")),
+                                            "--out=" + r(os.path.join(self.root, "output_docs/SDD/ALL"))])
+        paths = {o["path"] for o in res["outputs"]}
+        self.assertTrue({"output_docs/SDD/ALL/sdd_uml_merge_report.json", "output_docs/SDD/ALL/uml/EXEC_ALL.puml",
+                         "output_docs/SDD/ALL/img/EXEC_ALL.png"} <= paths, paths)
+        res, _ = self.run_req(self.sreq(args), FakeSdd())               # 다시 취합 — 자기 결과 폴더는 덮는다
+        self.assertEqual(res["status"], "ok", res)
+        os.makedirs(os.path.join(self.root, "output_docs/SDD/OTHER"))
+        with open(os.path.join(self.root, "output_docs/SDD/OTHER/a.txt"), "w") as f:
+            f.write("x")
+        for bad, why in ((dict(args, merge_out="output_docs/SDD/OTHER"), "merge 결과도 아니다"),
+                         (dict(args, merge_out="reference/ALL"), "merge_out"),
+                         (dict(args, models=["output_docs/SDD/ABC/model.json"]), "두 번"),
+                         (dict(args, models=["output_docs/SDD/none/model.json"]), "파일이 없다"),
+                         (dict(args, models=[]), "models"),
+                         (dict(args, models="output_docs/SDD/OIG/model.json"), "models"),
+                         ({"step": "merge", "merge_out": "output_docs/SDD/ALL"}, "models"),
+                         (dict(args, out="output_docs/SDD/ALL/x_spec.md"), "out")):
+            with self.subTest(bad=bad):
+                self.rejects(self.sreq(bad), contains=why)
+        self.model("reference/m.json", SDD_MODEL)
+        self.rejects(self.sreq(dict(args, models=["reference/m.json"])), contains="설계 모델은")
+
+    def test_failure_meaning(self):
+        res, _ = self.run_req(self.sreq(), FakeSdd(rc=1))
+        self.assertEqual(res["status"], "error")
+        self.assertEqual(res["exit_meaning"], core.SDD_EXIT[1])
+
+    def test_rejects(self):
+        self.model("reference/model.json", SDD_MODEL)
+        self.rejects(self.sreq(path="reference/model.json"), contains="설계 모델은")
+        self.model("output_docs/SDD/X/model.json", {"schema": "other"})
+        self.rejects(self.sreq(path="output_docs/SDD/X/model.json"), contains="sdd-uml 모델이 아니다")
+        self.rejects(self.sreq({"profile": "../x"}), contains="profile")
+        self.rejects(self.sreq({"step": "render"}), contains="step")
+        self.rejects(self.sreq({"out": "reference/a_spec.md"}), contains="out")
+        self.rejects(self.sreq({"out": "output_docs/SDD/ABC/a.md"}), contains="_spec.md")
+        self.rejects(self.sreq({"cmd": "x"}), contains="허용하지 않는 인자")
+        self.rejects(req("sdd", "output_docs/SDD/ABC/model.md", {}), contains="model.json")
+
+    def test_env_block(self):
+        for k in core.SDD_ENV_BLOCK:
+            with self.subTest(k=k):
+                os.environ[k] = "x"
+                try:
+                    self.rejects(self.sreq(), contains=k)
+                finally:
+                    del os.environ[k]
+
+    def test_pin_per_skill(self):
+        with open(os.path.join(core.SKILLS_DIR, "sdd-uml", "runtime", "sdd_uml.py"), "a") as f:
+            f.write("# changed\n")
+        self.rejects(self.sreq(), contains="배포 때와 다르다")                 # sdd-uml 이 바뀌면 sdd 만 거절
+        core.validate_request(raw(req("insert", "reference/form.hwpx", self.args())), RID, self.root)
+        self.write_pin()
+        with open(core.INSERT_PIN, encoding="utf-8") as f:
+            pin = json.load(f)
+        del pin["dirs"]["sdd-uml/runtime"]
+        with open(core.INSERT_PIN, "w", encoding="utf-8") as f:
+            json.dump(pin, f)
+        self.rejects(self.sreq(), contains="배포 때와 다르다")                 # 지문에 없으면 거절
+
+    def test_tool_missing(self):
+        os.remove(os.path.join(core.SKILLS_DIR, "sdd-uml", "runtime", "sdd_uml.py"))
+        self.rejects(self.sreq(), contains="sdd-uml 스킬")
+
+    def test_rejected_never_calls_runner(self):
+        rn = FakeSdd()
+        res, _ = self.run_req(self.sreq(path="output_docs/SDD/none/model.json"), rn)
+        self.assertEqual(res["status"], "rejected")
+        self.assertEqual(rn.calls, [])
+
+
+class TestRealSddCli(unittest.TestCase):
+    """브리지 sdd 명령줄이 스킬 sdd_uml.py 의 실제 인자 꼴과 맞는다(같은 skills 폴더에 sdd-uml 이 있을 때)."""
+    def test_flags(self):
+        real = os.path.join(os.path.dirname(os.path.abspath(core.__file__)), "..", "..", "sdd-uml", "runtime", "sdd_uml.py")
+        if not os.path.isfile(real):
+            self.skipTest("sdd-uml/runtime/sdd_uml.py 가 없다")
+        src = open(real, encoding="utf-8").read()
+        for flag in ("--out", "--profile", "--relayout", "--strict-text"):
+            self.assertIn('ap.add_argument("%s"' % flag, src)
+        self.assertIn('choices=["doctor", "gen", "lint", "render", "check", "build", "all", "merge"]', src)
+        self.assertIn('ap.add_argument("more", nargs="*"', src)                  # merge: 나머지 model.json(P-084)
+
+
+# ---------------------------------------------------------------------------- icd: ICD 그림·검사(icd-writer 스킬 — sdd-uml 엔진)
+class FakeIcd:
+    """icd_render_check.py 흉내: --out 그림·--report 보고·uml/icd_style.puml 을 만들고 요약 줄(70 + 끝 1)을 낸다."""
+    def __init__(self, rc=0):
+        self.calls, self.timeouts, self.rc = [], [], rc
+
+    def __call__(self, cmd, timeout):
+        self.calls.append(cmd)
+        self.timeouts.append(timeout)
+        opts = {c.split("=", 1)[0]: c.split("=", 1)[1] for c in cmd if c.startswith("--") and "=" in c}
+        os.makedirs(opts["--out"], exist_ok=True)
+        with open(os.path.join(opts["--out"], "IE-0270_SEQ.png"), "wb") as f:
+            f.write(b"\x89PNG")
+        with open(opts["--report"], "w", encoding="utf-8") as f:
+            json.dump({"tool": "icd_render_check", "ok": self.rc == 0}, f, indent=1)
+        with open(os.path.join(cmd[2], "icd_style.puml"), "w", encoding="utf-8") as f:
+            f.write("skinparam dpi 200\n")
+        lines = ['  IE-0270_SEQ.puml  SEQ  150×80 mm (명세 "150x80")  글자 9.7pt  통과'] * 70
+        return self.rc, "\n".join(lines + ["icd_render_check — %s · 그림 1 · 위반 그림 0" % ("OK" if self.rc == 0 else "FAIL")]) + "\n"
+
+
+class IcdBase(SddBase):
+    def setUp(self):
+        SddBase.setUp(self)
+        rt = os.path.join(core.SKILLS_DIR, "icd-writer", "runtime")
+        os.makedirs(rt)
+        with open(os.path.join(rt, "icd_render_check.py"), "w") as f:
+            f.write("# fake\n")
+        self.write_pin()
+        self.uml = os.path.join(self.root, "output_docs", "ICD", "MHS", "uml")
+        os.makedirs(self.uml)
+        with open(os.path.join(self.uml, "IE-0270_SEQ.puml"), "w", encoding="utf-8") as f:
+            f.write("@startuml IE-0270_SEQ\n!include icd_style.puml\n@enduml\n")
+
+    def ireq(self, args=None, path="output_docs/ICD/MHS/uml"):
+        return req("icd", path, args or {})
+
+
+class TestIcd(IcdBase):
+    def test_command_outputs_and_tail(self):
+        res, rn = self.run_req(self.ireq(), FakeIcd())
+        self.assertEqual(res["status"], "ok", res)
+        cmd, r = rn.calls[0], os.path.realpath
+        mhs = os.path.join(self.root, "output_docs", "ICD", "MHS")
+        self.assertEqual(cmd[1], r(os.path.join(core.SKILLS_DIR, "icd-writer", "runtime", "icd_render_check.py")))
+        self.assertEqual(cmd[2], r(self.uml))
+        self.assertIn("--out=" + r(os.path.join(mhs, "img")), cmd)
+        self.assertIn("--report=" + r(os.path.join(mhs, "icd_render_report.json")), cmd)
+        self.assertIn("--summary", cmd)
+        self.assertIn("--project-root=" + r(self.root), cmd)
+        self.assertNotIn("--templates", cmd)
+        self.assertNotIn("--draft", cmd)                                     # 워커는 제출용 그림만
+        self.assertFalse([c for c in cmd if c.startswith("--profile")])
+        self.assertEqual(rn.timeouts, [core.ICD_TIMEOUT_SEC])
+        paths = {o["path"] for o in res["outputs"]}
+        self.assertTrue({"output_docs/ICD/MHS/icd_render_report.json", "output_docs/ICD/MHS/img/IE-0270_SEQ.png",
+                         "output_docs/ICD/MHS/uml/icd_style.puml"} <= paths, paths)
+        self.assertEqual(res["exit_meaning"], core.ICD_EXIT[0])
+        self.assertFalse(res["protection_required"])
+        self.assertTrue(res["uml_sha"])
+        self.assertNotIn("src_sha256", res)
+        tail = res["stdout_tail"].splitlines()
+        self.assertEqual(len(tail), 60)                                     # 마지막 60줄 — 끝 요약이 남는다
+        self.assertTrue(tail[-1].startswith("icd_render_check — OK"))
+
+    def test_args_and_rerun(self):
+        res, rn = self.run_req(self.ireq({"templates": True, "profile": "sdd-v1-common"}), FakeIcd())
+        self.assertEqual(res["status"], "ok", res)
+        self.assertIn("--templates", rn.calls[0])
+        self.assertIn("--profile=sdd-v1-common", rn.calls[0])
+        res, _ = self.run_req(self.ireq(), FakeIcd())                       # 그 도구가 만든 보고는 다시 쓴다
+        self.assertEqual(res["status"], "ok", res)
+        with open(os.path.join(self.root, "output_docs/ICD/MHS/icd_render_report.json"), "w", encoding="utf-8") as f:
+            f.write('{"tool": "other"}')
+        self.rejects(self.ireq(), contains="icd 도구 보고가 아니다")
+
+    def test_via_worker(self):
+        res, _ = self.via_worker(self.ireq(), FakeIcd())
+        self.assertEqual(res["status"], "ok", res)
+
+    def test_failure_meaning(self):
+        res, _ = self.run_req(self.ireq(), FakeIcd(rc=1))
+        self.assertEqual(res["status"], "error")
+        self.assertEqual(res["exit_meaning"], core.ICD_EXIT[1])
+        res, _ = self.run_req(self.ireq(), FakeIcd(rc=3))
+        self.assertEqual(res["exit_meaning"], core.ICD_EXIT[3])
+
+    def test_rejects(self):
+        for d in ("reference/uml", "output_docs/ICD/Y/figs"):
+            os.makedirs(os.path.join(self.root, d))
+            with open(os.path.join(self.root, d, "a_SEQ.puml"), "w") as f:
+                f.write("x")
+        os.makedirs(os.path.join(self.root, "output_docs", "ICD", "EMPTY", "uml"))
+        with open(os.path.join(self.root, "output_docs", "ICD", "EMPTY", "uml", "icd_style.puml"), "w") as f:
+            f.write("x")
+        for path, why in (("reference/uml", "uml 폴더만"),
+                          ("output_docs/ICD/EMPTY/uml", "그림 원본(.puml)이 없다"),
+                          ("output_docs/ICD/Y/figs", "그림 원본 폴더(이름 uml"),
+                          ("output_docs/ICD/MHS/uml/IE-0270_SEQ.puml", "그림 원본 폴더(이름 uml"),
+                          ("output_docs/ICD/NONE/uml", "그림 원본 폴더(이름 uml"),
+                          ("output_docs", "그림 원본 폴더(이름 uml"),
+                          ("../outside/uml", "저장소 밖")):
+            with self.subTest(path=path):
+                self.rejects(self.ireq(path=path), contains=why)
+        self.rejects(self.ireq({"profile": "../x"}), contains="profile")
+        self.rejects(self.ireq({"draft": True}), contains="허용하지 않는 인자")
+        self.rejects(self.ireq({"templates": "yes"}), contains="true/false")
+        self.rejects(req("icd", "reference/form.hwpx", {}), contains="그림 원본")
+        with open(os.path.join(self.root, "output_docs/ICD/MHS/img"), "w") as f:     # img 자리에 파일
+            f.write("x")
+        self.rejects(self.ireq(), contains="img")
+
+    def test_too_many_figures(self):
+        old = core.ICD_MAX_FIGS
+        self.addCleanup(setattr, core, "ICD_MAX_FIGS", old)
+        core.ICD_MAX_FIGS = 1
+        with open(os.path.join(self.uml, "IE-0280_SEQ.puml"), "w", encoding="utf-8") as f:
+            f.write("x")
+        self.rejects(self.ireq(), contains="너무 많다")
+
+    def test_env_block(self):
+        for k in core.SDD_ENV_BLOCK:
+            with self.subTest(k=k):
+                os.environ[k] = "x"
+                try:
+                    self.rejects(self.ireq(), contains=k)
+                finally:
+                    del os.environ[k]
+
+    def test_pin_covers_icd_and_engine(self):
+        for rel in (("icd-writer", "runtime", "icd_render_check.py"), ("sdd-uml", "runtime", "sdd_uml.py"),
+                    ("sdd-uml", "backends", "plantuml", "scripts", "plantuml_backend.py")):
+            with self.subTest(rel=rel):
+                with open(os.path.join(core.SKILLS_DIR, *rel), "a") as f:
+                    f.write("# changed\n")
+                self.rejects(self.ireq(), contains="배포 때와 다르다")         # icd 도구나 그 엔진(sdd-uml)이 바뀌면 거절
+                self.write_pin()
+        with open(os.path.join(core.SKILLS_DIR, "icd-writer", "runtime", "icd_render_check.py"), "a") as f:
+            f.write("# changed again\n")
+        core.validate_request(raw(req("sdd", "output_docs/SDD/ABC/model.json", {})), RID, self.root)   # icd-writer 만 바뀌면 sdd 는 돈다
+        self.rejects(self.ireq(), contains="배포 때와 다르다")
+        self.write_pin()
+        with open(core.INSERT_PIN, encoding="utf-8") as f:
+            pin = json.load(f)
+        self.assertIn("icd-writer/runtime", pin["dirs"])
+        del pin["dirs"]["icd-writer/runtime"]
+        with open(core.INSERT_PIN, "w", encoding="utf-8") as f:
+            json.dump(pin, f)
+        self.rejects(self.ireq(), contains="배포 때와 다르다")                 # 지문에 없으면 거절
+
+    def test_tool_or_engine_missing(self):
+        shutil.rmtree(os.path.join(core.SKILLS_DIR, "sdd-uml"))
+        self.rejects(self.ireq(), contains="sdd-uml 스킬")
+        shutil.rmtree(os.path.join(core.SKILLS_DIR, "icd-writer"))
+        self.rejects(self.ireq(), contains="icd-writer 스킬")
+
+    def test_link_in_uml_rejected(self):
+        target = os.path.join(self.root, "reference", "secret_SEQ.puml")
+        with open(target, "w") as f:
+            f.write("x")
+        try:
+            os.symlink(target, os.path.join(self.uml, "X_SEQ.puml"))
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("링크를 만들 수 없다")
+        self.rejects(self.ireq(), contains="링크")
+
+    def test_rejected_never_calls_runner(self):
+        rn = FakeIcd()
+        res, _ = self.run_req(self.ireq(path="output_docs/ICD/NONE/uml"), rn)
+        self.assertEqual(res["status"], "rejected")
+        self.assertEqual(rn.calls, [])
+
+
+class TestRealIcdCli(unittest.TestCase):
+    """브리지 icd 명령줄이 스킬 icd_render_check.py 의 실제 인자 꼴과 맞는다(같은 skills 폴더에 icd-writer 가 있을 때)."""
+    def test_flags(self):
+        real = os.path.join(os.path.dirname(os.path.abspath(core.__file__)), "..", "..", "icd-writer", "runtime", "icd_render_check.py")
+        if not os.path.isfile(real):
+            self.skipTest("icd-writer/runtime/icd_render_check.py 가 없다")
+        src = open(real, encoding="utf-8").read()
+        for flag in ("--out", "--report", "--summary", "--templates", "--profile", "--project-root"):
+            self.assertIn('ap.add_argument("%s"' % flag, src)
+        self.assertIn('{"tool": "icd_render_check"', src)                   # 브리지가 다시 써도 되는 보고의 표지(ICD_REPORT_MARK)
+        self.assertIn(core.ICD_REPORT_MARK, json.dumps({"tool": "icd_render_check"}, indent=1))
+
+
+class TestIcdMutations(unittest.TestCase):
+    """icd 통제를 일부러 끄면 대응 시험이 실패해야 한다(TestHwpxMutations 와 같은 방법 — 그 시험들은 다시 돌리지 않는다)."""
+    run_case = TestHwpxMutations.run_case
+    mutate = TestHwpxMutations.mutate
+
+    def test_M30_icd_folder_checks(self):
+        def loose(root, real, args):
+            p = os.path.dirname(real)
+            return {"img_dir": os.path.join(p, "img"), "report": os.path.join(p, core.ICD_REPORT), "profile": args.get("profile")}
+        self.mutate("check_icd", loose, TestIcd, "test_rejects")
+        self.mutate("check_icd", loose, TestIcd, "test_too_many_figures")
+
+    def test_M31_icd_pin_covers_engine(self):
+        self.mutate("PIN_DIRS_BY_SKILL", dict(core.PIN_DIRS_BY_SKILL, **{"icd-writer": core.ICD_PIN_DIRS}), TestIcd,
+                    "test_pin_covers_icd_and_engine")
+
+    def test_M32_icd_tail(self):
+        self.mutate("safe_tail_hwpx", lambda t, op=None: t, TestIcd, "test_command_outputs_and_tail")
+
+
+class TestIcdHardLinks(IcdBase):
+    """검토 반영: 하드 링크(관리자 권한 없이 만들 수 있다)도 링크로 거절한다 — uml 파일·보고 자리."""
+    def test_hardlink_in_uml_rejected(self):
+        target = os.path.join(self.root, "reference", "secret_SEQ.puml")
+        with open(target, "w") as f:
+            f.write("x")
+        try:
+            os.link(target, os.path.join(self.uml, "X_SEQ.puml"))
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("하드 링크를 만들 수 없다")
+        self.rejects(self.ireq(), contains="링크")
+
+    def test_report_hardlink_rejected(self):
+        self.run_req(self.ireq(), FakeIcd())                            # 그 도구가 만든 보고가 생긴다
+        rep = os.path.join(self.root, "output_docs/ICD/MHS/icd_render_report.json")
+        other = os.path.join(self.root, "output_docs", "other.json")
+        os.replace(rep, other)
+        try:
+            os.link(other, rep)                                         # 표지는 있지만 다른 파일과 이름을 나눈다
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("하드 링크를 만들 수 없다")
+        self.rejects(self.ireq(), contains="icd 도구 보고가 아니다")
+
+
+class TestIcdLinkMutation(unittest.TestCase):
+    """하드 링크 검사를 심볼릭 링크 검사로 되돌리면(검토 전) 대응 시험이 실패해야 한다."""
+    run_case = TestHwpxMutations.run_case
+    mutate = TestHwpxMutations.mutate
+
+    def test_M33_hardlink_check(self):
+        d = tempfile.mkdtemp(prefix="hl_")
+        self.addCleanup(shutil.rmtree, d, True)
+        try:
+            open(os.path.join(d, "a"), "w").close()
+            os.link(os.path.join(d, "a"), os.path.join(d, "b"))
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("하드 링크를 만들 수 없다")
+        self.mutate("_linked", os.path.islink, TestIcdHardLinks, "test_hardlink_in_uml_rejected")

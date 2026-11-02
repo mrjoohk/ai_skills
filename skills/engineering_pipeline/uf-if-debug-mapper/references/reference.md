@@ -1,6 +1,7 @@
 # Reference: UF/IF Debug Map Template
 
-Generate `docs/uf_if_debug_map.md` with the following section structure.
+Update the user-selected or existing canonical debug map with this structure. `docs/uf_if_debug_map.md` is an example
+for a project without an established location; do not create a second canonical copy under `reports/`.
 
 ---
 
@@ -25,7 +26,7 @@ Generate `docs/uf_if_debug_map.md` with the following section structure.
 **Column descriptions:**
 - **Core Modules:** Minimal file list related to UF
 - **Entry Point:** Exact function/class name where execution starts
-- **Invariants:** Conditions that must be maintained (units, shape, monotonic index, buffer size, etc.)
+- **Invariants:** Applicable conditions that must be maintained (units, shape, monotonic index, buffer size, etc.); use N/A with a reason for irrelevant fields.
 - **Evidence:** Report/log paths
 
 ---
@@ -67,6 +68,9 @@ Generate `docs/uf_if_debug_map.md` with the following section structure.
 3. Identify related UF/IF
 4. Navigate to mapped entry point
 
+Pause only affected changes and dependent work; continue independent work. Escalate a wider stop to the main agent when
+shared-state corruption, permission or data risk can propagate. Separate observed causes from hypotheses.
+
 ### 4.2 Minimal Instrumentation
 - Structured log keys: `uf_id, if_id, shape, dtype, units, frame, timestamp`
 - Add invariant validation assertions (controlled by debug flag)
@@ -95,8 +99,13 @@ Generate `docs/uf_if_debug_map.md` with the following section structure.
 
 ---
 
-## 6. Evidence Outputs (Required)
-- `reports/uf_if_debug_map.md`
-- `reports/debug/<run>/logs.txt`
-- `evidence_pack/metrics.yaml` (pass/fail thresholds)
-- `coverage.xml` (if test changes made)
+## 6. Evidence Outputs (Select by Claim and Risk)
+- Canonical debug map path (for example `docs/uf_if_debug_map.md`)
+- Existing check results or `reports/debug/<run>/logs.txt` when a reproduction was executed
+- Measurement results with conditions/units; `evidence_pack/metrics.yaml` when the project uses an evidence pack
+- `coverage.xml` when required by the project's coverage gate
+
+Use the project's actual runner and installed options. For pytest, a selected test can run with
+`python -B -m pytest tests/test_example.py::test_failure -v` after substituting the real path and name. Confirm fresh
+processes, fixture cleanup and external state separately. Reproducible bug fixes should demonstrate failure before and
+success after the fix; record any limitation. Existing mandatory gates remain in force.

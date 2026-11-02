@@ -75,7 +75,7 @@ class TestInsertSourcePolicy(InsertBase):
 
     def test_plain_figpack_is_allowed(self):
         Path(self.root, "reference/form.hwpx").write_bytes(b"PK\x03\x04source")
-        Path(self.root, "tools/doc-writer/figure_pack.py").write_text("# fake\n")
+        Path(self.runtime, "figure_pack.py").write_text("# fake\n")
         self.write_pin()
         res, _ = self.run_req(req("figpack", "reference/form.hwpx", {"out_dir": "output_docs/pack"}),
                               FakePack(plain=("all.hwpx", "fig01.hwpx", "fig02.hwpx")))

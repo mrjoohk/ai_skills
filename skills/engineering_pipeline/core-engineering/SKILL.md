@@ -1,14 +1,13 @@
 ---
 name: core-engineering
 description: "Global rules for requirements, verification, and integration across projects. Defines the end-to-end design process from problem to unit functions."
-user-invocable: true
-allowed-tools: Read, Write
 ---
 
 # Core Engineering
 
 This skill defines the **global engineering design process** and rules for requirement clarity, verification, and integration.
-It is the foundation for all other skills in this pack.
+Use the stages needed for the current request and reuse accepted project artifacts. The full process applies when the
+REQ→IF→UF design pipeline is selected; a small fix or documentation task does not require restarting it.
 
 ---
 
@@ -54,7 +53,7 @@ Verification & Evidence Planning
 ### Stage 4 — Requirements Elicitation
 - Write functional and non-functional requirements
 - Format each requirement as a **REQ Block** (see template below)
-- Express Acceptance Criteria as Given/When/Then with numeric thresholds
+- Express Acceptance Criteria as observable pass/fail conditions, using Given/When/Then where useful. Use numeric thresholds for quantitative goals; boolean results, formats and set membership are also valid criteria.
 - **Output:** `requirements.md`
 
 ### Stage 5 — Integration Function (IF) Identification
@@ -71,7 +70,7 @@ Verification & Evidence Planning
 
 ### Stage 7 — Unit Function (UF) Definition
 - Format each UF as a **UF Block** (see template below)
-- I/O Contract: specify type, unit, coordinate system, tensor shape
+- I/O Contract: specify type and relevant constraints; include unit, coordinate system and tensor shape where applicable, or mark them N/A with a reason.
 - List edge cases and failure modes
 - **Output:** `uf.md`
 
@@ -79,27 +78,29 @@ Verification & Evidence Planning
 - For each IF, verify that its decomposed UFs collectively satisfy the IF's I/O contract and acceptance criteria (bottom-up integration check)
 - Check for coverage gaps: any IF acceptance criterion not covered by at least one UF → flag as `UNCOVERED`
 - Check for redundancy: multiple UFs with identical responsibility → flag as `REDUNDANT`
-- Check I/O chain continuity: output of one UF must match input type/shape of the next in the call graph
-- Iterate: if gaps or mismatches found, revise `uf.md` or `if_list.md` before proceeding
+- Check I/O chain continuity: connected UFs must agree on applicable types, units, shapes and other declared constraints, or specify an explicit conversion.
+- Iterate: if required criteria have gaps or mismatches, revise `uf.md` or `if_list.md` before starting affected dependent work. Continue independent accepted work.
 - **Output:** `uf_if_coverage_review.md` (coverage matrix: IF rows × UF columns, PASS/UNCOVERED/REDUNDANT)
 
 ### Stage 8 — Verification & Evidence Planning
-- Write unit / integration / E2E test plans
-- Define Evidence Pack structure
-- Set regression thresholds
+- Select unit / integration / E2E checks appropriate to the changed behavior and risk; reuse existing checks when adequate.
+- Define the evidence needed for acceptance; an existing test log or direct inspection record may suffice for a small change.
+- Set regression thresholds for quantitative goals and observable pass/fail conditions for other goals.
 - **Output:** `evaluation_plan.md` (canonical Stage 8 output, produced via `eval-planner`; replaces the legacy name `verification_plan.md`), proposed `evidence_pack/` structure
 
 ---
 
 ## Execution Rules
 
-1. All acceptance criteria must be **testable and measurable numerically**.
-2. All I/O contracts must specify **type, unit, and shape**.
+1. All acceptance criteria must be **observable and testable**. Numeric thresholds are required for quantitative goals, not for every requirement; boolean, format and set criteria are valid.
+2. I/O contracts specify **type and applicable constraints**. Units, shapes, coordinate frames and ranges may be N/A when irrelevant; do not invent values to fill fields.
 3. Token economy: prioritize file paths and symbol references. Do not paste large code blocks.
-4. All claims must have **evidence artifacts** (test results, logs, plots, benchmarks).
-5. Assumptions must be explicitly recorded and validated later.
+4. Support material acceptance, performance and accuracy claims with relevant evidence (tests, inspection, logs, measurements or sources). Preserve measurement conditions and units. Routine descriptions do not each need a separate artifact.
+5. Record assumptions that affect correctness, scope or risk and define when they need validation. Separate an unvalidated assumption from a verified fact.
 6. **Honor user-specified outputs and existing canonical locations.** For new projects without a layout, `rd/` for design artifacts and `reports/` for skill reports are optional defaults. Resolve shorthand filenames in this document against the project's chosen layout; do not move existing artifacts merely to adopt these defaults.
-7. **Design forks follow the Design Fork Rules below** — settle scope and compare candidates on real data *before* writing tests, mutants, ledger entries, or requesting review.
+7. **Design forks follow the Design Fork Rules below** — choose the depth of comparison by uncertainty, impact and cost; do not impose a harness or mutation testing on every choice.
+8. Start work when its predecessor artifacts meet explicit acceptance conditions. Independent work within the same stage may run in parallel. Keep one writer per file and one main writer for shared canonical artifacts and ledgers; other workers return findings or separate fragments. The main agent coordinates fanout within the runtime limit, including itself.
+9. Preserve existing mandatory project gates, approvals, schemas and evidence requirements. These defaults do not retroactively weaken established controls.
 
 ---
 
@@ -107,26 +108,24 @@ Verification & Evidence Planning
 
 A *design fork* is a point where two or more reasonable rules or algorithms trade off differently on real inputs
 (e.g., how to split width when content overflows, which floor to keep, how to round, which fallback to take).
-A fork discovered late is expensive: every change re-runs tests, mutants, deployment and review.
-Precedent: drmHWP P-041 — the column-width rule changed six times after tests and reviews were already written;
-about two-thirds of the 3.5 h went into those loops, and one of the six was an optimization nobody asked for.
+A late fork may require rework, so resolve material uncertainty before investing in candidate-specific implementation.
 
-1. **Scope gate.** Do not add optimization or generalization the request did not ask for. Either ask first, or ship
-   the minimal version and offer the extra as a next step. Record the choice as a decision (D-xxx).
-2. **Evaluation harness first.** Before tests, mutants or review, build a small harness that runs every candidate on
-   **real representative data** (the project's actual samples, not only synthetic cases) plus randomized invariant
-   checks (sums, bounds, monotonicity, order inversions such as "the longer input ends up narrower"). It prints one
-   comparison table.
-3. **Parallel candidates.** With 2–3 candidates, prototype them at the same time: sub-agents spawned **in one message**,
-   each in its own copy / probe directory; the main tree is read-only to them. Each returns its harness table and a
-   short note — not a patch to merge.
-4. **Decide with numbers.** Choose from the comparison table and record the table and the rationale in D-xxx. Only
-   then write tests, mutants and ledger entries, and request review — for the chosen design only.
-5. **Review notes are inputs, not verdicts.** A reviewer's design note (a trade-off the reviewer does not call a
-   defect) goes back through the same harness before it is accepted as design — see `fresh-eyes-auditor` Delta mode
-   D4: ACCEPTED-AS-DESIGN needs real-data evidence.
-
-Skip the harness only when there is a single obvious candidate; say so in one line in the decision record.
+1. **Scope.** Keep optimization and generalization within the authorized request. Record a material choice in the
+   project's existing decision system when it uses one; a short rationale is sufficient for a small reversible choice.
+2. **Proportionate comparison.** Use direct reasoning, existing tests or a small example for low-risk choices. Build
+   a comparison harness when competing algorithms, performance/accuracy claims or expensive rework justify it.
+   Prefer representative project data when outcomes depend on it; if unavailable, identify the limit and use suitable
+   synthetic or invariant checks without presenting them as real-data validation. Do not access protected data merely
+   to satisfy this default.
+3. **Optional parallel probes.** Delegate independent candidates only when the benefit exceeds coordination cost.
+   The main agent selects the number from ready tasks and available runtime slots, including its own slot. Each worker
+   gets a unique probe directory and fixed inputs; the shared main tree is read-only. Return results and a short note.
+4. **Decision evidence.** Compare the properties that matter to acceptance, quantitatively where relevant. Record the
+   chosen option, rationale, evidence and remaining uncertainty. Reuse useful exploratory tests; apply further testing,
+   mutation checks and independent review according to risk and existing project gates.
+5. **Review notes.** Treat a design note as input for main-agent triage, not a verdict. Acceptance needs evidence suited
+   to the claim: empirical trade-offs need representative measurements when feasible; a logical or format choice may
+   use a contract citation, inspection or a small example. See `fresh-eyes-auditor` Delta mode D4.
 
 ---
 
@@ -136,12 +135,12 @@ Skip the harness only when there is a single obvious candidate; say so in one li
 ```
 - ID: REQ-###
 - Context: (background and motivation)
-- Inputs: (type, unit, range)
-- Outputs: (type, unit, range)
+- Inputs: (type; unit/range where applicable, otherwise N/A)
+- Outputs: (type; unit/range where applicable, otherwise N/A)
 - Constraints: (performance, memory, accuracy, etc.)
-- Acceptance Criteria: Given <situation>, When <action>, Then <result> (with numeric thresholds)
+- Acceptance Criteria: Given <situation>, When <action>, Then <observable result> (numeric threshold / boolean / format / set criterion)
 - Tests: unit / integration / e2e
-- Evidence: (artifact paths)
+- Evidence: (relevant check results, source or artifact paths; planned/unavailable evidence marked explicitly)
 ```
 
 ### UF Block
@@ -150,12 +149,12 @@ Skip the harness only when there is a single obvious candidate; say so in one li
 - Parent IF: IF-##
 - Goal: (single responsibility statement)
 - I/O Contract:
-    Input:  <name>: <type>, <unit/shape>, <range>
-    Output: <name>: <type>, <unit/shape>, <range>
+    Input:  <name>: <type>, <unit/shape or N/A>, <range or N/A>
+    Output: <name>: <type>, <unit/shape or N/A>, <range or N/A>
 - Algorithm Summary: (core algorithm in 1–3 lines)
 - Edge Cases: (extreme values, null, overflow, etc.)
 - Verification Plan: (test commands, coverage goals)
-- Evidence Pack Fields: scenario_id, run_id, metrics, environment, commit_sha
+- Evidence Pack Fields: (if needed) scenario_id, run_id, metrics, environment, commit_sha (N/A/uncommitted where applicable)
 ```
 
 ---
@@ -169,7 +168,10 @@ Skip the harness only when there is a single obvious candidate; say so in one li
 
 ## Skill Integration
 
-Use these skills to execute each stage. The pipeline runs sequentially — each skill's output is the next skill's input.
+Use these skills for the stages selected by the request. Scheduling follows accepted input dependencies, rather than a
+global sequential barrier: downstream work waits for its required predecessor artifacts to be accepted, while independent
+items in the same stage can fan out. The main agent owns shared integration, assigns one writer per file and enforces the
+total runtime capacity. Reuse completed, accepted stages instead of rerunning the entire pipeline.
 
 | Skill | Stages | Input → Output |
 |---|---|---|

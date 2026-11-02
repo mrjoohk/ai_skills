@@ -80,6 +80,28 @@ class TestPure(unittest.TestCase):
         self.assertEqual(im.kind_of(b"BM...."), "bmp")
         self.assertIsNone(im.kind_of(b"\x00\x01"))
 
+    def test_kind_more(self):                                  # P-078 — 그림 1 '형식을 알 수 없다' 진단
+        self.assertEqual(im.kind_of(b"\x01\x00\x09\x00\x00\x03" + b"\x00" * 12), "wmf")     # 배치 머리 없는 WMF
+        self.assertIsNone(im.kind_of(b"\x01\x00\x09\x00\x00\x02" + b"\x00" * 12))           # 판이 다르면 아님
+        self.assertEqual(im.kind_of(b"RIFF\x10\x00\x00\x00WEBPVP8 "), "webp")
+        self.assertIsNone(im.kind_of(b"RIFF\x10\x00\x00\x00WAVEfmt "))
+        self.assertEqual(im.kind_of(b"\xef\xbb\xbf<?xml version='1.0'?>\n<svg xmlns='x'/>"), "svg")
+        self.assertEqual(im.kind_of(b"  <svg/>"), "svg")
+        self.assertIsNone(im.kind_of(b"<?xml version='1.0'?><html/>"))
+
+    def test_unknown_reason(self):
+        ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"ole-body" * 4
+        blob, kind, why = im.decode(base64.b64encode(deflate(ole)).decode())
+        self.assertIsNone(blob)
+        self.assertIn("deflate 로 푼 머리 d0cf11e0a1b11ae1", why)
+        self.assertIn("OLE 복합 파일", why)
+        blob, kind, why = im.decode(base64.b64encode(b"PK\x03\x04zzzz").decode())
+        self.assertIn("ZIP 꾸러미", why)
+        self.assertNotIn("로 푼 머리", why)
+        x = doc()
+        recs, _ = im.extract(x, hp.clean(x)[0])
+        self.assertIn("선언 형식 PNG", recs[4]["skip"])        # BINITEM Format 을 이유에 붙인다
+
 
 class TestCli(CliBase):
     def test_images_command(self):

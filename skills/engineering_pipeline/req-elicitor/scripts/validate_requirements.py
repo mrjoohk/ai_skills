@@ -15,6 +15,56 @@ import sys
 from pathlib import Path
 
 
+def declared_req_ids(content: str) -> list[str]:
+    """Return declared REQ-### IDs, excluding headings and cross-references."""
+    return re.findall(r"^[ \t]*-[ \t]+ID:[ \t]*(REQ-\d{3})\b(?!\d)", content, re.MULTILINE)
+
+
+def acceptance_issues(criteria: str) -> list[str]:
+    """Check filled Given/When/Then clauses, not whether every result is numeric.
+
+    Boolean outcomes, declared formats and sets can be observable without a
+    number. Whether a criterion actually meets the project's quantitative goal
+    still needs review; a structural validator cannot establish that fact.
+    """
+    if not criteria.strip():
+        return ["Acceptance Criteria is empty"]
+
+    markers = list(re.finditer(r"\b(Given|When|Then)\b", criteria))
+    issues = []
+    for name in ("Given", "When", "Then"):
+        if not any(marker.group() == name for marker in markers):
+            issues.append(f"Acceptance Criteria missing '{name}'")
+    if issues:
+        return issues
+
+    if [marker.group() for marker in markers] != ["Given", "When", "Then"] * (
+        len(markers) // 3
+    ):
+        return ["Acceptance Criteria must use complete Given/When/Then sequences"]
+
+    for index, marker in enumerate(markers):
+        end = markers[index + 1].start() if index + 1 < len(markers) else len(criteria)
+        body = criteria[marker.end():end].strip(" \t\r\n-:*`.;")
+        placeholder = re.fullmatch(
+            r"(?:<[^>]*>|\[[^\]]*\]|TBD|TODO|N/?A|to be (?:defined|determined)|"
+            r"미정|추후(?:\s*결정)?|작성\s*예정)",
+            body,
+            re.IGNORECASE,
+        )
+        if not re.search(r"\w", body) or placeholder:
+            issues.append(f"Acceptance Criteria '{marker.group()}' clause is empty or a placeholder")
+        elif marker.group() == "Then" and re.fullmatch(
+            r"(?:(?:the\s+)?(?:response|result|output|system)\s+(?:is|are)\s+)?"
+            r"(?:fast|good|correct|appropriate|as expected)",
+            body,
+            re.IGNORECASE,
+        ):
+            issues.append("Acceptance Criteria 'Then' clause needs an observable result")
+
+    return issues
+
+
 def validate(path: str) -> list[str]:
     failures = []
     content = Path(path).read_text(encoding="utf-8")
@@ -24,15 +74,12 @@ def validate(path: str) -> list[str]:
         failures.append("requirements.md appears too short (< 300 chars) — likely incomplete")
         return failures  # no point checking further
 
-    # 2. Must contain at least one REQ block
-    req_ids = re.findall(r"REQ-\d{3}", content)
+    # 2. Must contain at least one declared REQ block, not just a reference.
+    req_ids = declared_req_ids(content)
     if not req_ids:
-        failures.append("No REQ-### IDs found — write at least one REQ block")
+        failures.append("No declared REQ-### IDs found — write at least one '- ID: REQ-###' block")
     else:
-        # 3. IDs must be sequential and unique
-        nums = sorted(int(r.split("-")[1]) for r in set(req_ids))
-        if nums != list(range(nums[0], nums[0] + len(nums))):
-            failures.append(f"REQ IDs are not sequential: {req_ids}")
+        # 3. Preserve existing allocation gaps; declarations must be unique.
         if len(req_ids) != len(set(req_ids)):
             duplicates = [r for r in set(req_ids) if req_ids.count(r) > 1]
             failures.append(f"Duplicate REQ IDs: {duplicates}")
@@ -51,31 +98,12 @@ def validate(path: str) -> list[str]:
             if field not in block:
                 failures.append(f"{req_label}: missing field '{field}'")
 
-    # 5. Acceptance Criteria must use Given/When/Then
+    # 5–6. Filled Given/When/Then criteria; non-numeric observable results are valid.
     ac_blocks = re.findall(
         r"- Acceptance Criteria:(.*?)(?=- Tests:)", content, re.DOTALL
     )
     for i, ac in enumerate(ac_blocks):
-        ac_clean = ac.strip()
-        if not ac_clean:
-            failures.append(f"REQ block #{i+1}: Acceptance Criteria is empty")
-            continue
-        if "Given" not in ac_clean:
-            failures.append(f"REQ block #{i+1}: Acceptance Criteria missing 'Given'")
-        if "When" not in ac_clean:
-            failures.append(f"REQ block #{i+1}: Acceptance Criteria missing 'When'")
-        if "Then" not in ac_clean:
-            failures.append(f"REQ block #{i+1}: Acceptance Criteria missing 'Then'")
-
-    # 6. Acceptance Criteria must contain at least one numeric threshold
-    for i, ac in enumerate(ac_blocks):
-        has_number = bool(re.search(r"\d+\s*(%|ms|MB|GB|fps|Hz|W|s\b|sec|minute|hour|req|req/s|rps)", ac))
-        has_decimal = bool(re.search(r"[<>≤≥]=?\s*\d+\.?\d*", ac))
-        if not has_number and not has_decimal:
-            failures.append(
-                f"REQ block #{i+1}: Acceptance Criteria has no numeric threshold "
-                f"(add e.g. '≤ 200ms', '≥ 0.85', '< 4GB')"
-            )
+        failures.extend(f"REQ block #{i+1}: {issue}" for issue in acceptance_issues(ac))
 
     # 7. Inputs/Outputs must not be empty or just whitespace
     io_fields = re.findall(r"- (Inputs|Outputs):\s*\n(.*?)(?=\n-)", content, re.DOTALL)
@@ -113,7 +141,7 @@ def main():
     failures = validate(path)
 
     if not failures:
-        req_count = len(re.findall(r"REQ-\d{3}", Path(path).read_text()))
+        req_count = len(declared_req_ids(Path(path).read_text(encoding="utf-8")))
         print(f"✅ requirements.md passed all checks ({req_count} REQ blocks found)")
         sys.exit(0)
     else:

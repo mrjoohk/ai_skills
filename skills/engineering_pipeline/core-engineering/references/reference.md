@@ -11,7 +11,12 @@
 | 5 | IF Identification | `if_list.md` |
 | 6 | IF Decomposition | `if_decomposition.md` |
 | 7 | UF Definition | `uf.md` (UF blocks) |
+| 7.5 | UF→IF Coverage Review | `uf_if_coverage_review.md` |
 | 8 | Verification & Evidence Planning | `evaluation_plan.md`, `evidence_pack/` |
+
+Use only the stages selected for the request. An output is ready for dependent work after its acceptance conditions are
+met; independent items may run together within the runtime limit. Keep one writer per file, with the main agent owning
+shared canonical artifacts and ledgers. Existing mandatory project controls remain in force.
 
 ---
 
@@ -72,20 +77,21 @@
 - ID: REQ-###
 - Context: (background and motivation)
 - Inputs:
-    <name>: <type>, <unit>, <range>
+    <name>: <type>, <unit or N/A>, <range or N/A>
 - Outputs:
-    <name>: <type>, <unit>, <range>
+    <name>: <type>, <unit or N/A>, <range or N/A>
 - Constraints: (performance, memory, accuracy, determinism, etc.)
 - Acceptance Criteria:
-    Given <situation>, When <action>, Then <result> (with numeric thresholds)
-    Example: "Then response time <= 200ms (95th percentile)"
+    Given <situation>, When <action>, Then <observable result>
+    Quantitative example: "Then response time <= 200ms (95th percentile)"
+    Other examples: "Then valid is true"; "Then keys equal {id, status}"; "Then output matches the declared schema"
 - Tests:
-    Unit: <test function name or file path>
-    Integration: <scenario name>
-    E2E: <end-to-end scenario>
+    Unit: <existing/new test function or N/A with reason>
+    Integration: <relevant scenario or N/A with reason>
+    E2E: <relevant end-to-end scenario or N/A with reason>
 - Evidence:
-    reports/<...> (plots, logs, metrics)
-    evidence_pack/<...> (runs.yaml, metrics.yaml, env.yaml)
+    <inspection record, existing test log, source or artifact path appropriate to the claim>
+    evidence_pack/<...> (when needed for reusable runs/metrics/environment)
 ```
 
 ---
@@ -97,9 +103,9 @@
 - Producer: <module/component>
 - Consumer: <module/component>
 - Input Contract:
-    <name>: <type>, <unit/shape>, <range>
+    <name>: <type>, <unit/shape or N/A>, <range or N/A>
 - Output Contract:
-    <name>: <type>, <unit/shape>, <range>
+    <name>: <type>, <unit/shape or N/A>, <range or N/A>
 - Constraints: (timing, protocol, serialization format, etc.)
 - Failure Modes: (e.g., schema mismatch, timeout, null input)
 - Linked REQs: REQ-###, REQ-###
@@ -113,20 +119,24 @@
 - Parent IF: IF-##
 - Goal: (single responsibility statement)
 - I/O Contract:
-    Input:  <name>: <type>, <unit/shape>, <range>
-    Output: <name>: <type>, <unit/shape>, <range>
+    Input:  <name>: <type>, <unit/shape or N/A>, <range or N/A>
+    Output: <name>: <type>, <unit/shape or N/A>, <range or N/A>
 - Algorithm Summary: (core algorithm in 1–3 lines)
 - Edge Cases: (extreme values, null, overflow, empty input, etc.)
 - Verification Plan:
     Unit:        pytest <path>::<test_func>
     Integration: <scenario file path>
-    Coverage:    >= XX%
-- Evidence Pack Fields: scenario_id, run_id, metrics, environment, commit_sha
+    Coverage:    <project-required target or N/A with reason>
+- Evidence Pack Fields: (if needed) scenario_id, run_id, metrics, environment, commit_sha (N/A/uncommitted where applicable)
 ```
 
 ---
 
 ## Evidence Pack Schema
+When the project needs a reusable evidence pack, use this proposed structure or its existing equivalent. A small change
+may cite relevant inspection or existing test results instead. Preserve conditions and units for performance/accuracy
+measurements, and distinguish unavailable evidence from a passed check.
+
 ```
 evidence_pack/
   runs.yaml       # Execution metadata: timestamp, commit, params

@@ -7,6 +7,8 @@
 | 템플릿 | 용도 |
 |---|---|
 | [technical-report](../skills/office_document_pipeline/doc-writer/templates/technical-report/) | A4 한글 기술문서: HWPX 패키지·XML 원본·프로파일·표 서식·가짜 COM 모형·생성기·검사기 |
+| [sdd-v1](../skills/office_document_pipeline/sdd-uml/templates/sdd-v1/) | SDD 4·5장 다이어그램 프로파일: 장 제목·설계 제한사항 행·글꼴·그림 크기·PlantUML 스타일·액티비티/시퀀스 견본·모델 시작 파일([적용 방법](../skills/office_document_pipeline/sdd-uml/references/profiles.md)) |
+| [icd-v1](../skills/office_document_pipeline/icd-writer/templates/icd-v1/) | ICD 그림 공통 스타일(`icd_style.puml` — 도구가 지문 대조)과 구성도·망 구성도·송수신 절차·상태도 견본(`IFC_*.puml`). 문서 템플릿 명세·규격은 프로젝트 쪽([작업 순서](../skills/office_document_pipeline/icd-writer/references/workflow.md)) |
 | [제안서 목차 5종과 메타데이터](../skills/proposal_pipeline/defense-proposal-writer/templates/) | 개요·개발 방안·기술 분석·연구 계획·세부 계획, 선택형 발표 테마 |
 | [저장소 문서](../skills/coding_agent_pipeline/repo-doc-writer/assets/) | 개요·아키텍처·단위 기능 작업 문서 |
 | [프로젝트 요약](../skills/general/project-summarizer/references/template.md) | 진행·결정·검증·다음 단계 기록 |
@@ -24,6 +26,7 @@
 | if-designer | [assets/if_decomposition_template.md](../skills/engineering_pipeline/if-designer/assets/if_decomposition_template.md) |
 | if-designer | [assets/if_list_template.md](../skills/engineering_pipeline/if-designer/assets/if_list_template.md) |
 | uf-designer | [assets/uf_block_template.md](../skills/engineering_pipeline/uf-designer/assets/uf_block_template.md) |
+| uf-designer | [선택형 UF 뷰 예제](../skills/engineering_pipeline/uf-designer/assets/uf_views_source.example.md) · [생성·검사 계약](../skills/engineering_pipeline/uf-designer/references/uf_views.md) |
 | uf-implementor | [assets/test-template.py](../skills/engineering_pipeline/uf-implementor/assets/test-template.py) |
 | uf-implementor | [assets/uf-module-template.py](../skills/engineering_pipeline/uf-implementor/assets/uf-module-template.py) |
 | fresh-eyes-auditor | [assets/checks_config.template.json](../skills/engineering_pipeline/fresh-eyes-auditor/assets/checks_config.template.json) |
@@ -45,8 +48,10 @@
 
 ## 프로젝트 시작 팩
 
-[AGENTS 진입점](../templates/project/AGENTS.md) · [가벼운 공통 규칙](../templates/project/GLOBAL_RULES.md) · [선택형 추적 규약](../templates/project/policies/TRACEABILITY.md) · [프로젝트 설정 골격](../templates/project/PROJECT_RULES.template.md)
+[AGENTS 진입점](../templates/project/AGENTS.md) · [Claude 진입점](../templates/project/CLAUDE.md) · [가벼운 공통 규칙](../templates/project/GLOBAL_RULES.md) · [선택형 추적 규약](../templates/project/policies/TRACEABILITY.md) · [프로젝트 설정 골격](../templates/project/PROJECT_RULES.template.md)
 
-[templates/project/](../templates/project/)에는 선택형 프로젝트 규칙·빈 로그·검증 도구가 있다. 문서 작성 스킬은 이 팩이나 특정 이름의 규칙 파일 설치를 전제로 하지 않는다.
+[templates/project/](../templates/project/)의 기본은 공용 스킬 참조이며 스킬 사본을 포함하지 않는다. [공용 설정기](../scripts/setup_shared_skills.py)를 PC마다 한 번 실행하면 사용자 스킬 경로가 정본에 연결된다. [배포 생성기](../scripts/build_project_template.py)의 --mode snapshot은 고정 배포용 두 런타임 사본(각 21개)을 만들고 [manifest](../templates/project/skills-manifest.json)로 검사한다. 선택형 프로젝트 규칙·빈 로그·검증 도구는 필요한 프로젝트만 사용한다. 문서 작성 스킬은 이 팩이나 특정 이름의 규칙 파일 설치를 전제로 하지 않는다.
+
+[대장 부분 조회 도구](../templates/project/tools/ledger_query.md)는 open·ID·관련 참조와 페이지 결과를 읽기 전용으로 반환한다.
 
 [MCP 골격 생성기](../scripts/generate_mcp_templates.py) · [초안 템플릿](../drafts/producer-critic/)

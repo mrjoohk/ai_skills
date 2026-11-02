@@ -8,6 +8,8 @@
   일반 줄                    → 프로파일의 para 스타일
   - 항목 / 두 칸 들여 - 항목   → '○ 항목' / '  - 항목' (03_본문_내용)
   표: 제목  다음 줄부터 | … |  → 한/글 표(첫 줄 = 머리 칸, 둘째 줄 |---| 구분) + 표 위 캡션 '표 N 제목'. 칸 안 <br> = 칸 안 문단
+                             칸 글자 ^^ = 위 칸과 세로 병합(P-074 — 쓴 뒤 RowSpan 대조, 다르면 저장 안 함), 합친 칸 글자는
+                             가운데 정렬(P-078). 제목 줄 칸 글자 << = 왼쪽 칸과 가로 병합(P-078 — ColSpan 대조)
   ![제목](그림 파일 "가로x세로")  → 그림(04_도표그림_제목 문단, 문서에 포함, 크기 mm) + 그림 아래 캡션 '그림 N 제목'.
                              캡션은 한/글 '캡션 넣기'(자동 번호)로 달고 캡션 문단에 04_도표그림_제목(P-049, attach_caption).
                              파일이 없으면 '※ 그림 삽입 필요: 제목 (출처: …)'(14_도움말_파란색) 메모 + 자리 표시 그림(회색 상자,
@@ -50,6 +52,13 @@ json 머리(P-037, D-036):
                                 한/글 기본 그대로(P-045, fit_plan)
                                 칸 안 여백 위·아래는 모든 표에서 칸 글자 크기의 절반(P-048, ts.pad_margin) — 왼·오는 참고 표 값
                                 (서식 계획이 없는 표는 한/글 기본)
+  layout {이름: true|false}  → 쪽 배치(P-066·P-068 실측). 없으면 profile(명세에 없으면 템플릿 해시가 같은 설치 프로파일)의
+                                layout, 그것도 없으면 모두 꺼짐(예전 동작). section_gap: 내용이 있는 절 뒤 다음 제목 앞 빈 줄 ·
+                                table_float: 표 글자처럼 끔·자리 차지·가운데·셀 단위로 나눔·제목 줄 반복 · table_header_row: 1행
+                                제목 셀 · table_caption_required: 캡션 없는 표는 명세 오류 · figure_heading_keep: 그림 바로 앞
+                                제목 '다음 문단과 함께' · object_gap: 표·그림 뒤 빈 줄(배치 표 뒤는 표 문단 줄이 빈 줄) ·
+                                table_keep: 표 앞 문단 '다음 문단과 함께' + 짧은 표는 나누지 않는 글자처럼 취급(P-074).
+                                쓴 뒤 빈 줄 자리·표 속성·문단 모양·세로 병합을 HWPML 로 대조한다
 첫 제목은 템플릿 본문 첫 장 제목(공통 템플릿 '개 요')과 같아야 하고 그 문단을 그대로 쓴다 — 나머지는 문서 끝에 차례로 붙인다.
 
 쓰고 나서 HWPML 로 확인한다: 앞부분(표지·이력서·목차·머리말·꼬리말)은 키 바꾸기 말고는 그대로, 붙인 블록의 글자·스타일·
@@ -72,9 +81,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path, PureWindowsPath
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
-sys.path.insert(0, str(HERE.parent / "backends" / "hwp" / "scripts"))
-sys.path.insert(0, str(ROOT / "tools" / "hwpx-drm" / "scripts"))
+sys.path.insert(0, str(HERE))
+from _paths import project_root  # noqa: E402
+ROOT = project_root(HERE)        # 스킬 안(.claude/skills/doc-writer/runtime) 또는 tools/doc-writer
+# 한/글 backend: 스킬 안 backends/hwp 가 있으면 그것만(프로젝트 tools/ 의 옛 사본이 가리지 않게), 없으면 tools/hwpx-drm
+_BACKEND = HERE.parent / "backends" / "hwp" / "scripts"
+sys.path.insert(0, str(_BACKEND if _BACKEND.is_dir() else ROOT / "tools" / "hwpx-drm" / "scripts"))
 import hwp_session as hs        # noqa: E402
 import hwpml_parse as hp        # noqa: E402
 import hwpx_api as api          # noqa: E402
@@ -128,11 +140,20 @@ FIND_OPTIONS = dict(api.REPLACE_OPTIONS, ReplaceMode=0)       # 다시 찾기(Re
 # 본문을 쓰는 동안만 켠다 — 표 뒤 빈 문단(한/글이 만든 것)에 스타일을 입히면 '본문을 [스타일] 스타일 모양으로 덮어 쓸까요?'
 MSGBOX_YES = 0x00000001 | 0x00000010 | 0x00001000 | 0x00010000
 # 표 서식(P-040, D-042) 종류 — 종류마다 따로 입히고, 표 셋에서 실패한 종류는 나머지 표에서 끈다(검토 P-040 2)
-FORMAT_KINDS = ("center", "anchor_margin", "width", "border", "header", "margin", "caption")
+FORMAT_KINDS = ("center", "anchor_margin", "width", "border", "header", "margin", "float", "caption")
 FORMAT_NAMES = {"center": "가운데 정렬", "anchor_margin": "표 문단 여백", "width": "칸 너비", "border": "칸 테두리/배경",
-                "header": "제목 셀", "margin": "안 여백", "caption": "캡션 자리"}
+                "header": "제목 셀", "margin": "안 여백", "float": "쪽 나눔·배치", "caption": "캡션 자리"}
+# 표 쪽 나눔·배치(layout.table_float — P-068 실측 T3·T4, drmHWP D-069): 글자처럼 취급한 표는 '셀 단위로 나눔'이어도 쪽에서
+# 나뉘지 않는다(P-066 T1 화면). 그래서 글자처럼 끔 · 자리 차지(TextWrap 1) · 가로 문단 기준 가운데(HorzRelTo 3·HorzAlign 1) ·
+# 세로 문단 기준 0(VertRelTo 2) · 글과 함께 움직임 · 셀 단위로 나눔(PageBreak 2) · 제목 줄 자동 반복. 마지막 칸 안(블록 없이)에서
+# TablePropertyDialog 한 번. 쓴 뒤 HWPML 로 FLOAT_HWPML 과 대조(table_style.check_tables).
+TABLE_FLOAT = {"TreatAsChar": 0, "TextWrap": 1, "HorzRelTo": 3, "HorzAlign": 1, "HorzOffset": 0, "VertRelTo": 2,
+               "VertAlign": 0, "VertOffset": 0, "FlowWithText": 1, "PageBreak": 2, "RepeatHeader": 1}
 FORMAT_OFF_AFTER = 3
 BORDER_KEYS = ("L", "R", "T", "B", "fill")      # 칸 서식의 선·배경 — CellBorderFill 로 입힌다
+MERGE_UP = "^^"          # 표 칸 글자 — 위 칸과 세로 병합(P-074)
+MERGE_LEFT = "<<"        # 제목 줄 칸 글자 — 왼쪽 칸과 가로 병합(P-078 PoC M3)
+SHORT_TABLE = 0.7        # 어림 높이(캡션 포함)가 본문 높이의 이 비율 이하인 표는 나누지 않는 글자처럼 취급 표(layout.table_keep — P-074)
 CELL_LR = 1020          # 표를 만들 때 칸 안 왼쪽+오른쪽 여백(HWPUNIT) — 실측 G1 CellMarginLeft·Right 510. ColWidth 는 이를 뺀 값(U-26)
 
 
@@ -164,6 +185,10 @@ def parse_spec(text):
     for k in ("keys", "styles"):
         if not isinstance(meta.get(k) or {}, dict):
             raise SpecError("명세 json 의 %s 는 {이름: 값} 이어야 한다" % k)
+    try:                                                        # 쪽 배치(P-068) — 프로파일 값 위에 덮는다
+        profiles.check_layout(meta.get("layout"), "명세 json")
+    except ValueError as e:
+        raise SpecError("명세 json 의 layout 오류: %s" % e)
     if not all(isinstance(a, str) and isinstance(b, str) and b for a, b in (meta.get("styles") or {}).items()):
         raise SpecError("명세 json 의 styles 는 {자리: 스타일 이름} 글자여야 한다")
     try:                                                        # 제목 스타일의 '{level}' 자리 오타도 명세 오류(D7-②-03)
@@ -267,10 +292,75 @@ def parse_table(rows, caption):
     width = len(grid[0])
     if any(len(r) != width for r in grid):
         raise SpecError("표 줄마다 칸 수가 다르다: %s" % [len(r) for r in grid])
-    return {"kind": "table", "caption": caption, "rows": grid, "header": header}
+    merges = []                                                # 칸 글자 '^^' = 위 칸과 세로 병합(P-074 — 같은 CSC 등)
+    for c in range(width):
+        r = 0
+        while r < len(grid):
+            if grid[r][c] != MERGE_UP:
+                r += 1
+                continue
+            r0 = r - 1
+            if r0 < (1 if header else 0) or grid[r0][c] == MERGE_UP:
+                raise SpecError("'%s' 는 본문 칸 위 칸과만 합친다(제목 줄·표 첫 줄과는 못 합침): %d 줄 %d 칸" % (MERGE_UP, r + 1, c + 1))
+            while r < len(grid) and grid[r][c] == MERGE_UP:
+                grid[r][c] = ""
+                r += 1
+            merges.append([r0, c, r - r0])
+    hmerges = []                                               # 칸 글자 '<<' = 왼쪽 칸과 가로 병합 — 제목 줄만(P-078 표 11 '구분')
+    for r, row in enumerate(grid):
+        c = 0
+        while c < width:
+            if row[c] != MERGE_LEFT:
+                c += 1
+                continue
+            if not header or r != 0 or c == 0 or row[c - 1] == MERGE_LEFT:
+                raise SpecError("'%s' 는 제목 줄(첫 줄, 둘째 줄 |---|)의 왼쪽 칸과만 합친다: %d 줄 %d 칸" % (MERGE_LEFT, r + 1, c + 1))
+            c0 = c - 1
+            while c < width and row[c] == MERGE_LEFT:
+                row[c] = ""
+                c += 1
+            hmerges.append([r, c0, c - c0])
+    out = {"kind": "table", "caption": caption, "rows": grid, "header": header}
+    if merges:
+        out["merges"] = merges
+    if hmerges:
+        out["hmerges"] = hmerges
+    return out
 
 
-def plan(blocks, styles, pictures=False):
+def auto_profile(meta, skipped=None):
+    """명세에 profile 이 없을 때 템플릿 해시가 같은 설치 프로파일(dict) — 스타일과 쪽 배치를 같은 프로파일에서 정한다(가짜 쓰기
+    fake_write 도 해시로 고른 프로파일로 쓴다 — 검토 P-068 4). 없으면 None."""
+    if meta.get("profile") or not meta.get("template") or outside(meta["template"]):
+        return None
+    try:
+        return profiles.profile_for_template(ROOT / PureWindowsPath(meta["template"]).as_posix(), ROOT, skipped)
+    except (OSError, ValueError) as e:
+        raise SpecError("템플릿 해시로 고른 프로파일이 틀렸다: %s" % e)
+
+
+def styles_for(meta):
+    """쓸 스타일 — 명세 profile, 없으면 auto_profile, 그것도 없으면 기본 프로파일 — 위에 명세 styles."""
+    auto = auto_profile(meta)
+    return profiles.resolve_styles(meta.get("profile") or (auto["_path"] if auto else None), meta.get("styles"), ROOT)
+
+
+def layout_for(meta):
+    """쪽 배치 {이름: bool} — 명세 profile(없으면 템플릿 해시가 같은 설치 프로파일)의 layout 위에 명세 json layout 을 덮는다(P-068).
+    프로파일을 못 찾으면 모두 꺼짐(예전 동작). "_profile": 쓴 프로파일 id, "_skipped": 읽지 못한 profile.json."""
+    skipped = []
+    try:
+        prof = profiles.load_profile(meta["profile"], ROOT) if meta.get("profile") else auto_profile(meta, skipped)
+    except (OSError, ValueError) as e:
+        raise SpecError("프로파일의 layout 을 읽지 못했다: %s" % e)
+    lay = profiles.layout_of(prof)
+    lay.update(meta.get("layout") or {})
+    lay["_profile"] = (prof or {}).get("id")
+    lay["_skipped"] = skipped
+    return lay
+
+
+def plan(blocks, styles, pictures=False, layout=None):
     """블록 → 쓸 항목(최상위 문단 하나씩): {"type": "para", "text", "style"} | {"type": "table", "rows", "header", "caption",
     "cap"} | {"type": "picture", "path", "size", "style", "cap"}. 첫 제목은 템플릿 문단을 쓰므로 빠진다. 표·그림 번호는 차례로
     매긴다. cap = 한/글 '캡션 넣기'로 달 캡션(P-049, _caption) — 표는 위, 그림은 아래. 캡션 없는 표는 cap None(번호 없음).
@@ -279,13 +369,34 @@ def plan(blocks, styles, pictures=False):
     pictures: 그림 파일(ROOT 기준)이 있으면 그림을 넣는다. 없으면 '그림 삽입 필요' 메모 + 자리 표시 그림(PLACEHOLDER)에 같은
     캡션 — 캡션을 달 개체가 없으면 한/글 자동 번호가 그 뒤 그림부터 명세 번호보다 하나씩 작아진다. pictures=False 면 그림 없이
     메모 + 캡션 글자 문단(한/글 그림 자동 번호를 쓰지 않으므로 번호가 어긋나지 않는다).
-    글자 안 {{그림:캡션}} · {{표:캡션}} 은 그 번호로 바꾼다(P-037) — 앞에 그림·표가 늘어도 인용이 따라간다."""
+    글자 안 {{그림:캡션}} · {{표:캡션}} 은 그 번호로 바꾼다(P-037) — 앞에 그림·표가 늘어도 인용이 따라간다.
+    layout.table_float 이면 표에는 '새 번호로 시작'을 넣지 않는다 — 실측(P-070 SUM 브리지 쓰기): 배치 표 문단 처음에 넣은 새 번호가
+    표 뒤에 놓여 다음 표 번호를 1 로 되돌렸다(둘째 표부터 하나씩 작아짐). 공통 템플릿에서 본문 첫 표는 새 번호 없이 '표 1'(P-068 T3·
+    P-070 첫 표) — 쓴 뒤 캡션 글자 대조가 번호를 지킨다(다르면 저장 안 함). 캡션 없는 표 뒤 번호 맞춤도 못 하므로 배치 표는 모든 표 캡션.
+    layout(layout_for — P-068): section_gap 이면 내용(제목 아닌 항목) 뒤 제목 앞에 빈 문단 {"gap": True}(본문 스타일 — 표 뒤면
+    한/글이 둔 빈 문단에 쓰여 한 줄만), figure_heading_keep 이면 그림 바로 앞 제목에 "keep_next", table_caption_required 면
+    캡션 없는 표는 명세 오류. 제목 항목에는 "heading": 수준."""
+    lay = layout or {}
+    if lay.get("table_caption_required") or lay.get("table_float"):
+        miss = [b for b in blocks if b["kind"] == "table" and not b.get("caption")]
+        if miss and not lay.get("table_caption_required"):     # 배치 표에는 '새 번호로 시작'을 표 앞에 둘 수 없다(P-070 실측) —
+            raise SpecError("캡션 없는 표 %d개 — 글자처럼 취급하지 않는 표(layout.table_float)는 캡션 없는 표 뒤 번호를 다시 "
+                            "맞출 수 없어 모든 표에 '표: 캡션' 줄이 필요하다. 첫 줄: %s" % (
+                                len(miss), [" | ".join(m["rows"][0])[:40] for m in miss[:3]]))
+        if miss:
+            raise SpecError("캡션 없는 표 %d개 — 이 템플릿은 모든 표 앞에 '표: 캡션' 줄이 필요하다(layout.table_caption_required). "
+                            "첫 줄: %s" % (len(miss), [" | ".join(m["rows"][0])[:40] for m in miss[:3]]))
     ref = _refs(blocks)
     out, nt, nf, reset_t = [], 0, 0, True        # reset_t: 다음 캡션 표 앞에 새 번호(첫 캡션 표 · 캡션 없는 표 뒤 — P-050)
     for b in blocks[1:]:
         k = b["kind"]
+        if lay.get("object_gap") and out and out[-1]["type"] in ("table", "picture"):   # 표·그림 뒤 빈 줄(P-074) — 배치 표 뒤는
+            out.append({"type": "para", "text": "", "style": styles["para"], "gap": True, "after_object": True})   # 쓸 때 뺀다
         if k == "heading":
-            out.append({"type": "para", "text": b["text"], "style": styles["heading"].format(level=b["level"])})
+            if lay.get("section_gap") and out and not out[-1].get("heading") and not out[-1].get("gap"):
+                out.append({"type": "para", "text": "", "style": styles["para"], "gap": True})
+            out.append({"type": "para", "text": b["text"], "style": styles["heading"].format(level=b["level"]),
+                        "heading": b["level"]})
         elif k == "para":
             out.append({"type": "para", "text": ref(b["text"]), "style": styles["para"]})
         elif k == "item":
@@ -297,11 +408,16 @@ def plan(blocks, styles, pictures=False):
             src = b["source"]
             cap = _caption("그림", nf, b["caption"], styles, "Bottom", 1 if nf == 1 else None)
             if pictures and src and (ROOT / src).is_file():
+                if lay.get("figure_heading_keep") and out and out[-1].get("heading"):
+                    out[-1]["keep_next"] = True                # 제목이 그림과 같은 쪽에(P-068 F4)
                 out.append({"type": "picture", "path": src, "size": b.get("size"), "style": styles["figure"], "cap": cap})
                 continue
             out.append({"type": "para", "text": FIGURE % (b["caption"], src or "-"), "style": styles["need"],
                         "need": True, "figure": True})
             if pictures:
+                if lay.get("figure_heading_keep") and len(out) > 1 and out[-2].get("heading"):
+                    out[-2]["keep_next"] = True                # 제목 → 메모 → 자리 표시 그림: 셋이 같은 쪽에
+                    out[-1]["keep_next"] = True
                 if not PLACEHOLDER.is_file():
                     raise SpecError("그림 자리 표시 파일이 없다: %s" % PLACEHOLDER)
                 out.append({"type": "picture", "path": str(PLACEHOLDER), "size": b.get("size") or list(PLACEHOLDER_MM),
@@ -312,12 +428,18 @@ def plan(blocks, styles, pictures=False):
             cap = None
             if b["caption"]:
                 nt += 1
-                cap = _caption("표", nt, b["caption"], styles, "Top", nt if reset_t else None)
+                cap = _caption("표", nt, b["caption"], styles, "Top",
+                               None if lay.get("table_float") else nt if reset_t else None)   # 배치 표: 아래(P-070)
                 reset_t = False
             else:                                              # 캡션 없는 표도 한/글 표 번호 하나를 쓴다(실측 P-050 C5)
                 reset_t = True
+            if lay.get("table_keep") and out and out[-1]["type"] == "para" and not out[-1].get("gap"):
+                out[-1]["keep_next"] = True                    # 표 바로 앞 문단 — 짧은 표와 함께 다음 쪽으로(P-074)
+                if len(out) > 1 and not out[-1].get("heading") and out[-2].get("heading"):
+                    out[-2]["keep_next"] = True                # 제목 → 본문 한 문단 → 표: 제목도
             out.append({"type": "table", "rows": [[ref(c) for c in row] for row in b["rows"]], "header": b["header"],
-                        "caption": b["caption"], "cap": cap})
+                        "caption": b["caption"], "cap": cap, "merges": [list(m) for m in b.get("merges") or []],
+                        "hmerges": [list(m) for m in b.get("hmerges") or []]})
     return out
 
 
@@ -888,24 +1010,26 @@ def heading_check(s, m, broot, blocks):
 
 def cell_border_fill(s, cf):
     """지금 칸(캐럿이 칸 안, 셀 블록 없이 — 실측 PoC A1)에 테두리 네 변·배경. cf = 칸 서식(table_style). → 실행 결과."""
-    def fn():
-        h = s.hwp
-        ps = h.HParameterSet.HCellBorderFill
-        h.HAction.GetDefault("CellBorderFill", ps.HSet)
-        for k, name in (("L", "Left"), ("R", "Right"), ("T", "Top"), ("B", "Bottom")):
-            v = cf.get(k)
-            if v:
-                setattr(ps, "BorderType" + name, h.HwpLineType(v[0]))
-                setattr(ps, "BorderWidth" + name, h.HwpLineWidth(v[1]))
-        if cf.get("fill"):
-            fa = ps.FillAttr
-            fa.type = h.BrushType("NullBrush|WinBrush")
-            fa.WinBrushFaceColor = h.RGBColor(*cf["fill"])
-            fa.WinBrushHatchColor = h.RGBColor(153, 153, 153)
-            fa.WinBrushFaceStyle = h.HatchStyle("None")
-            fa.WindowsBrush = 1
-        return bool(h.HAction.Execute("CellBorderFill", ps.HSet))
-    return s.s.call("CellBorderFill", fn)
+    return s.s.call("CellBorderFill", lambda: _border_fill(s.hwp, cf))
+
+
+def _border_fill(h, cf):
+    """cell_border_fill 의 한/글 호출(병합 칸 다시 입히기 — merge_down 안에서도 부른다)."""
+    ps = h.HParameterSet.HCellBorderFill
+    h.HAction.GetDefault("CellBorderFill", ps.HSet)
+    for k, name in (("L", "Left"), ("R", "Right"), ("T", "Top"), ("B", "Bottom")):
+        v = cf.get(k)
+        if v:
+            setattr(ps, "BorderType" + name, h.HwpLineType(v[0]))
+            setattr(ps, "BorderWidth" + name, h.HwpLineWidth(v[1]))
+    if cf.get("fill"):
+        fa = ps.FillAttr
+        fa.type = h.BrushType("NullBrush|WinBrush")
+        fa.WinBrushFaceColor = h.RGBColor(*cf["fill"])
+        fa.WinBrushHatchColor = h.RGBColor(153, 153, 153)
+        fa.WinBrushFaceStyle = h.HatchStyle("None")
+        fa.WindowsBrush = 1
+    return bool(h.HAction.Execute("CellBorderFill", ps.HSet))
 
 
 def center_anchor(s, anchor):
@@ -978,6 +1102,107 @@ def table_props(s, inside_margin=None):
     return s.s.call("TablePropertyDialog:table", fn)
 
 
+def table_float(s, items):
+    """캐럿이 칸 안(셀 블록 없이 — 마지막 칸 뒤)일 때 표 속성 쪽 나눔·배치(TABLE_FLOAT — P-068 T3·T4 실측과 같은 차례:
+    GetDefault → 칸마다 속성 대입(안 되면 SetItem) → Execute 한 번). → 실행 결과."""
+    def fn():
+        h = s.hwp
+        ps = h.HParameterSet.HShapeObject
+        h.HAction.GetDefault("TablePropertyDialog", ps.HSet)
+        for k, v in items.items():
+            try:
+                setattr(ps, k, v)
+            except Exception:                                  # 속성 대입이 안 되는 항목은 SetItem (F-063)
+                ps.HSet.SetItem(k, v)
+        return bool(h.HAction.Execute("TablePropertyDialog", ps.HSet))
+    return s.s.call("TablePropertyDialog:float", fn)
+
+
+def para_keep_next(s):
+    """캐럿 문단에 '다음 문단과 함께'(ParagraphShape KeepWithNext=1 — P-068 F4 실측: SetItem 으로 듣고 HWPML PARASHAPE
+    KeepWithNext="true"). → True 또는 오류 글자. 쓴 뒤 HWPML 로 대조(keep_check)."""
+    def fn():
+        h = s.hwp
+        ps = h.HParameterSet.HParaShape
+        h.HAction.GetDefault("ParagraphShape", ps.HSet)
+        ps.HSet.SetItem("KeepWithNext", 1)
+        return bool(h.HAction.Execute("ParagraphShape", ps.HSet))
+    try:
+        return True if s.s.call("ParagraphShape:keep", fn) else "ParagraphShape 실패(False)"
+    except hs.TimeoutKilled:
+        raise
+    except Exception as e:                                     # pywin32 com_error — 글자는 썼다
+        return "%s: %s" % (type(e).__name__, str(e)[:120])
+
+
+def keep_check(x, items, got):
+    """keep_next 를 단 항목(그림 앞 제목·메모)의 문단 모양 KeepWithNext — 'true' 가 아닌 곳 [{"n", "text", "got"}].
+    문단은 글자가 아니라 차례로 맞춘다: 그림·빈 줄을 뺀 항목과 쓴 블록(written_blocks — 빈 문단 빼고)은 compare_written 이
+    통과하면 1:1 이다(같은 제목 글자가 둘이어도 — 검토 P-068 1). 블록 수가 다르면 비교하지 않는다(그때는 이미 어긋남)."""
+    seq = [(n, it) for n, it in enumerate(items) if it["type"] != "picture" and not it.get("gap")]
+    if not any(it.get("keep_next") for _, it in seq) or len(seq) != len(got):
+        return []
+    x, _ = hp.clean(x)
+    root = ET.fromstring(re.sub("^\ufeff?\\s*<\\?xml[^>]*\\?>", "", x, count=1))
+    shapes = {ps.get("Id"): ps.get("KeepWithNext") for ps in root.iter("PARASHAPE")}
+    pshape = {}
+    body = root.find("BODY")
+    for si, sec in enumerate(body.findall("SECTION") if body is not None else []):
+        for pi, p in enumerate(sec.findall("P")):
+            pshape["s%d.p%d" % (si, pi)] = shapes.get(p.get("ParaShape"))
+    out = []
+    for (n, it), b in zip(seq, got):
+        if it.get("keep_next"):
+            v = pshape.get(b.get("id"), "(문단 없음)")
+            if v != "true":
+                out.append({"n": n, "text": it["text"][:40], "got": v})
+    return out
+
+
+CAPTION_HU = 2600       # 표 높이 어림에 더하는 캡션 자리(11pt × 160% + 간격 3mm, HWPUNIT)
+
+
+def merge_down(s, r0, c0, n, down=True, border=None):
+    """캐럿이 표 칸 안(셀 블록 없이)일 때 (r0, c0) 부터 아래로(down) 또는 오른쪽으로 n 칸 병합 — PoC M1(P-074)·M3(P-078) 실측
+    차례: 표 첫 칸으로(TableColPageUp → TableColBegin) → TableLowerCell r0 번·TableRightCell c0 번 → TableCellBlock →
+    TableCellBlockExtend → TableLowerCell(가로: TableRightCell) n-1 번 → TableMergeCell → 세로 병합이면 합친 칸 글자 가운데
+    (ParagraphShapeAlignCenter — PoC M2b, 세로 가운데는 템플릿 칸 기본값) → Cancel. 세로는 아래 묶음부터, 가로(제목 줄)는 세로를
+    다 합친 뒤 부른다(칸 찾아가기가 흔들리지 않게). 한/글 Run 은 이 동작들에 False 를 돌려주어(PoC M2) 반환값을 보지 않는다.
+    border = 합친 칸에 다시 입힐 칸 서식(선·배경) — 합친 칸은 첫 칸 테두리를 이어받아 아래 변(가로: 오른쪽 변)이 묶음 마지막 칸과
+    다를 수 있다(P-078 가짜 쓰기 — 표 마지막 묶음의 아래 굵은 선). Cancel 뒤 같은 길로 그 칸에 가서 입힌다.
+    → {"at": [r0, c0, n], "ok", "error"}(가로면 "dir": "right", 다시 입혔으면 "border"). 쓴 뒤 HWPML RowSpan·ColSpan·문단
+    정렬·테두리로 대조(table_style.check_tables)."""
+    rec = {"at": [r0, c0, n]}
+    if not down:
+        rec["dir"] = "right"
+    def fn():
+        h = s.hwp
+        for a in ["TableColPageUp", "TableColBegin"] + ["TableLowerCell"] * r0 + ["TableRightCell"] * c0:
+            h.Run(a)
+        h.Run("TableCellBlock")
+        try:
+            h.Run("TableCellBlockExtend")
+            for _ in range(n - 1):
+                h.Run("TableLowerCell" if down else "TableRightCell")
+            h.Run("TableMergeCell")
+            if down:
+                h.Run("ParagraphShapeAlignCenter")
+        finally:
+            h.Run("Cancel")
+        if border:
+            for a in ["TableColPageUp", "TableColBegin"] + ["TableLowerCell"] * r0 + ["TableRightCell"] * c0:
+                h.Run(a)
+            rec["border"] = _border_fill(h, border)
+        return True
+    try:
+        rec["ok"] = bool(s.s.call("TableMergeCell", fn))
+    except hs.TimeoutKilled:
+        raise
+    except Exception as e:                                     # pywin32 com_error — 글자는 썼다(대조가 알린다)
+        rec.update(ok=False, error="%s: %s" % (type(e).__name__, str(e)[:160]))
+    return rec
+
+
 def table_create(s, nr, nc, widths, total):
     """칸 너비를 정해 표를 만든다 — 임의 너비(WidthType=2), WidthValue = 표 너비, ColWidth = 칸마다 너비 - 칸 안 좌우 여백
     (한/글 매크로 기록·pyhwpx create_table 과 같은 꼴, 실측 전 U-26). 모든 줄의 칸 경계가 처음부터 같아 칸을 채우며 옮겨
@@ -1018,7 +1243,8 @@ def _format_try(fmt, kind, at, fn):
     return False
 
 
-def append_table(s, idx, styles, rows, header, new=True, plan=None, fmt=None, clean=True, caption=None):
+def append_table(s, idx, styles, rows, header, new=True, plan=None, fmt=None, clean=True, caption=None, merges=None,
+                 hmerges=None):
     """문서 끝 새 문단에 표를 만들고 칸을 차례로 채운다(첫 칸에서 오른쪽, 줄 끝에서 아래 → 왼쪽 끝). 표 밖으로 나온다.
     plan(table_style.plan_table)이 있으면 서식을 입힌다(P-040, D-042): 칸 너비는 표를 만들 때(table_create — 칸 글자 폭에
     맞춘 너비 table_style.fit_table, P-041), 칸 스타일은 글자 전, 테두리/배경(블록 없이 — A1)·제목 셀(셀 블록 — A3)은 그 칸
@@ -1026,6 +1252,9 @@ def append_table(s, idx, styles, rows, header, new=True, plan=None, fmt=None, cl
     실패해도 글자와 다른 종류는 그대로 하고 실패는 fmt["failed"] 에 남긴다. fmt["off"] 에 든 종류는 하지 않는다.
     caption(plan 의 cap)이 있으면 가운데 정렬 뒤 한/글 '캡션 넣기'로 표 캡션(P-049, attach_caption) — 캡션 자리 '위'는 캡션
     안에서 caption_side(서식 종류 caption). cap["newnum"] 이 있으면 캡션 뒤 표 문단 처음에 '새 번호로 시작'(new_number, P-050).
+    쪽 배치(P-068·P-074): fmt["float"] 이면 배치 표(글자처럼 끔·셀 단위로 나눔)로 — 단 fmt["keep"] 이고 어림 높이(캡션 포함)가
+    본문 높이의 SHORT_TABLE 이하인 짧은 표는 글자처럼 취급 그대로(나누지 않음 — 앞 문단 '다음 문단과 함께'로 함께 넘어간다,
+    done["float"] = "short"). merges [[첫 줄, 칸, 줄 수]] 는 칸을 다 채운 뒤 아래 묶음부터 세로 병합(merge_down — PoC M1).
     → (빈 문단 생김, 기록)."""
     s.s.run("MoveDocEnd")
     if new:
@@ -1037,7 +1266,7 @@ def append_table(s, idx, styles, rows, header, new=True, plan=None, fmt=None, cl
     anchor = get_pos(s)
     if on:                       # 종류마다: True 입힘 · False 실패 · "off" 꺼짐 · None 입힐 것 없음
         off = fmt.get("off") or set()
-        done = {k: ("off" if k in off else None) for k in FORMAT_KINDS}
+        done = {k: ("off" if k in off else None) for k in FORMAT_KINDS if k != "float" or fmt.get("float")}
         am = (fmt.get("metrics") or {}).get(styles["anchor"]) or {}     # 표 문단 스타일 여백(가운데가 치우침, 검토 P-041 M4)
         shift = am.get("m_left", 0) + am.get("m_right", 0) + am.get("m_indent", 0)   # 표 너비 상한에서 뺀다
         if done["width"] is None and fmt.get("total"):
@@ -1083,6 +1312,31 @@ def append_table(s, idx, styles, rows, header, new=True, plan=None, fmt=None, cl
             ok, got["width"] = table_props(s, plan["inside_margin"])
             return ok
         done["margin"] = _format_try(fmt, "margin", "표", margin)
+    tall = None
+    if on and fmt.get("float") and fmt.get("keep") and fit and fit.get("row_lines") and fmt.get("body_h"):
+        mt = fmt.get("metrics") or {}
+        hts = [max(int((mt.get(cell_style(plan["cells"][r][c], styles, header, r)) or {}).get("height", 1000))
+                   for c in range(nc)) for r in range(nr)]
+        im = plan.get("inside_margin") or [0, 0, 0, 0]
+        tall = ts.table_height_hu(fit["row_lines"], hts, int(im[2]) + int(im[3])) + CAPTION_HU
+        if tall <= SHORT_TABLE * fmt["body_h"] and done.get("float") is None:
+            # 짧은 표 — 나누지 않는 글자처럼 취급(P-074 N1·N2). 글자처럼 취급을 늘 명시한다: 한/글 표 만들기는 앞 표 속성을 이어받아
+            # 배치 표 뒤의 짧은 표가 배치 표로 남았다(P-076 SUM 실측 표 13~15 — TableCreate 의 TreatAsChar=1 이 듣지 않음)
+            ok = _format_try(fmt, "float", "표", lambda: table_float(s, {"TreatAsChar": 1}))
+            done["float"] = "short" if ok else False
+    if on and fmt.get("float") and done.get("float") is None:   # 쪽 나눔·배치 — 안 여백 뒤 같은 칸에서(P-068)
+        done["float"] = _format_try(fmt, "float", "표", lambda: table_float(s, fmt["float"]))
+    def again(r0, c0, r1, c1, k):                              # 합친 칸에 다시 입힐 서식 — 마지막 칸의 변(k)이 다를 때만
+        if not (on and done["border"] is True and plan is not None):
+            return None
+        first, last = plan["cells"][r0][c0], plan["cells"][r1][c1]
+        if not last.get(k) or last.get(k) == first.get(k):
+            return None
+        return dict({x: first[x] for x in BORDER_KEYS if x in first}, **{k: last[k]})
+    merged = [merge_down(s, r0, c0, n, border=again(r0, c0, r0 + n - 1, c0, "B"))     # 아래 묶음부터(P-074 M1)
+              for r0, c0, n in sorted(merges or [], reverse=True)]
+    merged += [merge_down(s, r0, c0, n, False, again(r0, c0, r0, c0 + n - 1, "R"))    # 제목 줄 가로(P-078 M3)
+               for r0, c0, n in sorted(hmerges or [], reverse=True)]
     s.s.run("CloseEx")                                         # 칸 → 표 밖(상위 목록)
     if on and done["center"] is None:                          # 표 밖에서 — 표가 든 문단 가운데 정렬(P-041)
         done["center"] = _format_try(fmt, "center", "표", lambda: center_anchor(s, anchor))
@@ -1100,6 +1354,10 @@ def append_table(s, idx, styles, rows, header, new=True, plan=None, fmt=None, cl
     newnum = new_number(s, anchor, CAPTION_NUM["table"], caption["newnum"]) if caption and caption.get("newnum") else None
     extra, pos = _end_after_object(s, anchor)
     info = {"type": "table", "size": [nr, nc], "anchor": anchor, "end": pos, "extra": extra}
+    if tall is not None:
+        info["height_hu"] = tall
+    if merged:
+        info["merges"] = merged
     if got_cap:
         info["caption"] = {"pos": got_cap["pos"], "moved": got_cap["moved"]}
     if newnum:
@@ -1297,15 +1555,18 @@ def compare_written(items, got):
 
 def layout_check(m, broot, items):
     """첫 장 제목 뒤 최상위 문단 배치(글자·표·개체·빈 문단)를 쓸 항목과 맞춘다. 표·그림 바로 뒤 빈 문단 하나는 한/글이
-    만드는 것이라 허용(쓴 항목으로 다시 쓰지 못했을 때). → (어긋난 곳, 허용한 빈 문단 ID, 배치 목록)."""
+    만드는 것이라 허용(쓴 항목으로 다시 쓰지 못했을 때). 절 사이 빈 줄(gap)은 빈 문단이어야 한다 — 두 줄이면 어긋남.
+    → (어긋난 곳, 허용한 빈 문단 ID, 배치 목록)."""
     tail = (m.get("roots") or [])[broot + 1:]
+    want = [{"table": "table", "picture": "object"}.get(x["type"], "empty" if x.get("gap") else "text") for x in items
+            if not x.get("dropped")]
     seq, tolerated = [], []
-    for i, r in enumerate(tail):
-        if r["kind"] == "empty" and i and tail[i - 1]["kind"] in ("table", "object"):
+    for i, r in enumerate(tail):                               # 절 사이 빈 줄(gap, P-068)은 그 자리의 빈 문단으로 센다 — 표 뒤
+        if r["kind"] == "empty" and i and tail[i - 1]["kind"] in ("table", "object") \
+                and not (len(seq) < len(want) and want[len(seq)] == "empty"):   # 한/글 빈 문단이 그 빈 줄이 된다
             tolerated.append(r["id"])
             continue
         seq.append(r)
-    want = [{"table": "table", "picture": "object"}.get(x["type"], "text") for x in items]
     bad = [{"n": n, "want": w, "got": (seq[n]["id"], seq[n]["kind"]) if n < len(seq) else None}
            for n, w in enumerate(want) if n >= len(seq) or seq[n]["kind"] != w][:5]
     if len(seq) > len(want):
@@ -1328,7 +1589,8 @@ def written_captions(x, broot):
             k += 1
             if k <= broot:
                 continue
-            nn = []                                        # 개체 앞 '새 번호로 시작' (P-050)
+            nn = []                                        # 개체 앞 '새 번호로 시작' (P-050) — 개체 뒤 새 번호는 다음 개체 몫:
+            #                                                배치 표(글자처럼 끔)도 같다(P-070 실측 — P-068 의 '그 표 몫' 가정은 틀림)
             for el in (e for t in p.findall("TEXT") for e in t if e.tag in ("TABLE", "PICTURE", "NEWNUM")):
                 if el.tag == "NEWNUM":
                     nn.append([el.get("NumberType"), el.get("Number")])
@@ -1430,14 +1692,18 @@ def caption_check(caps, items, defs, side_done, newnum_done=None):
 
 def write(s, meta, blocks, log=print, force=False, pictures=True):
     """명세대로 쓰고 확인해 저장한다 → 기록 dict (rec["ok"]). pictures=False: 그림 대신 '그림 삽입 필요' 자리 표시."""
-    styles = profiles.resolve_styles(meta.get("profile"), meta.get("styles"), ROOT)
+    styles = styles_for(meta)                                   # 명세 profile → 템플릿 해시 프로파일 → 기본(P-068)
     tpl, out = ROOT / meta["template"], ROOT / meta["out"]
     rec = {"template": meta["template"], "out": meta["out"], "ok": False, "warnings": []}
     if not tpl.exists():
         raise hs.PreconditionError("템플릿이 없다: %s" % meta["template"])
     if out.resolve() == tpl.resolve():
         raise hs.PreconditionError("출력이 템플릿과 같다 — 템플릿은 저장하지 않는다")
-    items = plan(blocks, styles, pictures)
+    lay = layout_for(meta)                                      # 쪽 배치(P-068)
+    rec["layout"] = dict(lay)
+    if lay["_skipped"]:
+        rec["warnings"].append("읽지 못한 프로파일 %s — 이 템플릿의 프로파일이면 쪽 배치(layout)가 꺼진 채 썼다" % lay["_skipped"][:3])
+    items = plan(blocks, styles, pictures, lay)
     rec["text_check"] = text_checks(blocks)                     # 절 인용·글자 번호·수준 건너뜀(P-051 — 경고만)
     rec["warnings"] += text_check_warnings(rec["text_check"])
     tstyle, plans = None, [None] * len(items)
@@ -1456,12 +1722,19 @@ def write(s, meta, blocks, log=print, force=False, pictures=True):
                  else None for x in items]
     plans = [fit_plan(x["rows"], x["header"], styles) if x["type"] == "table" and p is None else p
              for x, p in zip(items, plans)]                     # 서식 계획이 없는 표도 칸 너비 맞춤·가운데(P-045, F-153)
+    if lay.get("table_header_row"):                             # 1행 칸 모두 제목 셀 — 제목 줄 자동 반복이 듣게(P-068)
+        for n, x in enumerate(items):
+            if x["type"] == "table" and plans[n] is not None:
+                plans[n] = dict(plans[n], cells=[[dict(cf, header=True) for cf in plans[n]["cells"][0]]]
+                                + [list(row) for row in plans[n]["cells"][1:]])
     fitting = tstyle is not None or any(plans)                 # 서식 파일이 있으면 표가 없어도 보고(P-040 과 같게)
     rec["plan"] = {"blocks": len(blocks), "items": len(items), "tables": sum(1 for x in items if x["type"] == "table"),
                    "pictures": sum(1 for x in items if x["type"] == "picture"),
                    "figures": sum(1 for x in items if x.get("figure")), "needs": sum(1 for x in items if x.get("need")),
                    "placeholders": sum(1 for x in items if x.get("placeholder")), "captions": sum(1 for x in items if x.get("cap")),
-                   "newnums": sum(1 for x in items if x["type"] != "para" and (x.get("cap") or {}).get("newnum"))}
+                   "newnums": sum(1 for x in items if x["type"] != "para" and (x.get("cap") or {}).get("newnum")),
+                   "gaps": sum(1 for x in items if x.get("gap")), "keep_next": sum(1 for x in items if x.get("keep_next")),
+                   "merges": sum(len(x.get("merges") or []) + len(x.get("hmerges") or []) for x in items if x["type"] == "table")}
     s.open(tpl)
     m0 = s.model()
     tops = top_paras(m0)
@@ -1499,9 +1772,12 @@ def write(s, meta, blocks, log=print, force=False, pictures=True):
         r = s.replace(use)
         rec["replace"] = {k: {kk: v[kk] for kk in ("before", "after", "remaining")} for k, v in r.items()}
     reuse, rec["objects"] = bool(trailing), []                  # 첫 항목은 제목 뒤 빈 문단이 있으면 거기에
-    fmt = {"failed": [], "off": set(), "off_at": {}, "total": None}
+    fmt = {"failed": [], "off": set(), "off_at": {}, "total": None,
+           "float": dict(TABLE_FLOAT) if lay.get("table_float") else None}
     if fitting:                                                 # 표가 있으면(서식 파일이 없어도 — P-045)
         fmt["total"] = ts.default_table_width(s.last_hwpml or "", int(TOP.match(head["id"]).group(1)))
+        fmt["body_h"] = ts.default_body_height(s.last_hwpml or "", int(TOP.match(head["id"]).group(1)))
+        fmt["keep"] = bool(lay.get("table_keep"))
         fmt["metrics"] = ts.style_metrics(m0["styledefs"])                # 칸 너비 맞춤(P-041): 칸 스타일 글자 모양
         fmt["measure"] = ts.gdi_measure()                                  # Windows: 글꼴로 글자 폭을 잰다 — 아니면 어림
         for n, x in enumerate(items):                           # 칸 안 여백 위·아래 = 칸 글자 크기 반 — 모든 표(P-048)
@@ -1522,9 +1798,15 @@ def write(s, meta, blocks, log=print, force=False, pictures=True):
     pages = [print_page(s, broot, reads)]                       # 본문 첫 쪽 인쇄 번호 — 쓴 뒤와 견준다(P-050 D1-②-01)
     old_mode = msgbox_mode(s, MSGBOX_YES)                       # 본문 쓰는 동안 '덮어 쓸까요?' → 예 (P-038, F-108)
     rec["msgbox_auto"] = clean = old_mode is not None           # 못 켜면 같은 스타일 다시 입히기(F-109)를 하지 않는다
-    k_table = 0
+    k_table, keep_failed = 0, []
     try:
+        last_float = False
         for n, it in enumerate(items):
+            if it.get("gap") and last_float:                  # 배치 표가 든 문단 줄이 빈 줄이다 — 빈 줄 문단을 넣지 않는다(P-074
+                it["dropped"] = True                           # 화면: 두 줄로 보임). 한/글 빈 문단은 다음 항목이 쓴다
+                last_float = False
+                continue
+            last_float = False
             new, reuse = not reuse, False
             if it["type"] == "table":
                 k_table += 1
@@ -1535,13 +1817,18 @@ def write(s, meta, blocks, log=print, force=False, pictures=True):
                         fmt["off"].add(kind)
                         fmt["off_at"][kind] = fmt["label"]
                 reuse, info = append_table(s, idx, styles, it["rows"], it["header"], new, plans[n], fmt, clean,
-                                           it.get("cap"))
+                                           it.get("cap"), it.get("merges"), it.get("hmerges"))
                 rec["objects"].append(dict(info, n=n, label=fmt["label"]))
+                last_float = ((info.get("format") or {}).get("done") or {}).get("float") is True
             elif it["type"] == "picture":
                 reuse, info = append_picture(s, idx, it["style"], it["path"], it.get("size"), new, clean, it.get("cap"))
                 rec["objects"].append(dict(info, n=n, placeholder=bool(it.get("placeholder"))))
             else:
                 append_para(s, idx, it["style"], it["text"], new, clean)
+                if it.get("keep_next"):                         # 그림 바로 앞 제목 — '다음 문단과 함께'(P-068 F4)
+                    got_keep = para_keep_next(s)
+                    if got_keep is not True:
+                        keep_failed.append({"n": n, "text": it["text"][:40], "error": got_keep})
             if (n + 1) % 50 == 0:
                 log("  … %d/%d" % (n + 1, len(items)))
     finally:
@@ -1560,7 +1847,7 @@ def write(s, meta, blocks, log=print, force=False, pictures=True):
     front = {loc: {"want": expect[loc][:60], "got": (texts.get(loc) or "(사라짐)")[:60]}
              for loc in expect if _visible(texts.get(loc)) != _visible(expect[loc])}
     got = written_blocks(m, broot)
-    bad = compare_written([x for x in items if x["type"] != "picture"], got)
+    bad = compare_written([x for x in items if x["type"] != "picture" and not x.get("gap")], got)   # 빈 줄은 글자 블록이 아니다
     lbad, tolerated, layout = layout_check(m, broot, items)
     pics = [c["at"] for c in m["ctrls"] if c["tag"] == "PICTURE" and TOP.match(c["at"]) and root_of(m, c["at"]) > broot]
     roots = [sum(m0["stats"]["section_paras"]), sum(m["stats"]["section_paras"])]
@@ -1591,9 +1878,12 @@ def write(s, meta, blocks, log=print, force=False, pictures=True):
             if plans[n] is not None and k < len(wt):
                 f = objs.get(n, {}).get("format") or {}
                 pairs.append((wt[k], dict(plans[n], col_hu=f.get("col_hu"), done=f.get("done"), center=True,
+                                          float=(f.get("done") or {}).get("float") is True,
+                                          merges=items[n].get("merges"), hmerges=items[n].get("hmerges"),
                                           anchor_reset=(f.get("done") or {}).get("anchor_margin") is True,
                                           label="표 %d" % (k + 1))))
         fmt_bad = ts.check_tables(s.last_hwpml, pairs) if pairs and s.last_hwpml else []
+    keep_bad = keep_check(s.last_hwpml, items, got) if s.last_hwpml and not bad else []   # 그림 앞 '다음 문단과 함께'(P-068)
     caps = written_captions(s.last_hwpml, broot)               # 한/글 캡션 대조(P-049)
     cbad, cwarn = caption_check(caps, items, {d["name"]: {"height": (d.get("char") or {}).get("height"),
                                                           "align": (d.get("para") or {}).get("Align") or "Justify"}
@@ -1612,7 +1902,14 @@ def write(s, meta, blocks, log=print, force=False, pictures=True):
                                  "newnum_inserted": sum(1 for o in rec["objects"] if (o.get("newnum") or {}).get("ok")),
                                  "newnum_failed": nfail[:10]},
                     "page": {"body_first": pages, "reads": reads},              # 본문 첫 쪽 인쇄 번호 [쓰기 전, 쓴 뒤]
-                    "headings": heads}                                          # 제목 개요 번호 대조(P-051, U-32)
+                    "headings": heads,                                          # 제목 개요 번호 대조(P-051, U-32)
+                    "page_layout": {"gaps": rec["plan"]["gaps"], "keep_next": rec["plan"]["keep_next"],
+                                    "gaps_dropped": sum(1 for x in items if x.get("dropped")),
+                                    "tables_short": sum(1 for o in rec["objects"] if ((o.get("format") or {}).get("done")
+                                                                                      or {}).get("float") == "short"),
+                                    "merges_failed": [m for o in rec["objects"] for m in o.get("merges") or []
+                                                      if not m.get("ok")][:10],
+                               "keep_failed": keep_failed[:10], "keep_mismatch": keep_bad[:10]}}
     if fitting:
         rec["check"]["table_format"] = fmt_bad[:30]
         rec["check"]["table_format_count"] = len(fmt_bad)
@@ -1625,8 +1922,20 @@ def write(s, meta, blocks, log=print, force=False, pictures=True):
     if bad:
         problems.append("쓴 블록이 명세와 다르다(%d곳 이상) %s" % (len(bad), bad[:2]))
     if lbad:
-        problems.append("문단 배치가 명세와 다르다 %s" % lbad[:2])
+        lost = [o.get("label") or o.get("n") for o in rec["objects"] if o.get("end") is None]
+        problems.append("문단 배치가 명세와 다르다 %s%s" % (lbad[:2], " — 개체 뒤 자리(GetPos)를 못 읽은 곳 %s: 한/글 빈 문단을 "
+                                                        "다시 쓰지 못해 빈 줄이 겹쳤을 수 있다" % lost[:3] if lost else ""))
         rec["check"]["layout"] = layout[:120]
+    failed_n = {f["n"] for f in keep_failed}
+    keep_silent = [k for k in keep_bad if k["n"] not in failed_n]   # 넣었다는데 문서에 없다 — 가정이 틀렸다(저장 안 함)
+    merge_bad = [b for b in fmt_bad if b.get("what") in ("세로 병합", "가로 병합")]
+    if merge_bad:                                             # 표 구조가 명세와 다르다 — 저장 안 함(P-074, P-078)
+        problems.append("칸 병합이 명세와 다르다(%d곳) %s" % (len(merge_bad), merge_bad[:2]))
+    if keep_silent:
+        problems.append("그림 앞 제목 '다음 문단과 함께'가 문서에 없다 %s" % keep_silent[:2])
+    if keep_failed:
+        rec["warnings"].append("그림 앞 제목 %d곳에 '다음 문단과 함께'를 넣지 못했다 %s — 제목이 앞 쪽 끝에 홀로 남을 수 있다. "
+                               "화면에서 확인" % (len(keep_failed), keep_failed[:2]))
     if len(pics) != rec["plan"]["pictures"]:
         problems.append("그림 수 %d (기대 %d)" % (len(pics), rec["plan"]["pictures"]))
     if cbad:
@@ -1788,18 +2097,25 @@ def _spec_fail_report(text, spec, suffix, started, error):
 
 
 def main(argv=None):
+    global ROOT, STYLES
     from _console import configure_console
     configure_console()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description="템플릿 + 내용 명세(.md) → 문서(.hwpx)")
     ap.add_argument("spec")
+    ap.add_argument("--project-root", help="작업 프로젝트(기본: AI_PROJECT_ROOT 또는 실행 프로젝트)")
     ap.add_argument("--force", action="store_true", help="출력 파일이 있으면 교체")
     ap.add_argument("--timeout", type=int, default=180)
     ap.add_argument("--no-pictures", action="store_true", help="그림 파일을 넣지 않고 '그림 삽입 필요' 자리 표시만")
+    ap.add_argument("--protection", choices=("preserve", "required"), default=None,
+                    help="required 면 명세 머리 protection 과 관계없이 보호 저장을 요구한다(브리지 write)")
     args = ap.parse_args(argv)
+    if args.project_root:
+        ROOT = project_root(HERE, explicit=args.project_root)
+        STYLES = profiles.resolve_styles(root=ROOT)
     started = datetime.datetime.now()
-    spec = Path(args.spec)
+    spec = ROOT / args.spec
     suffix = (".nopic" if args.no_pictures else "") + ".write_report.md"
     try:
         raw = spec.read_bytes()
@@ -1824,7 +2140,10 @@ def main(argv=None):
     try:
         meta, blocks = parse_spec(text)
         meta["_spec"] = spec.as_posix()
-        plan(blocks, profiles.resolve_styles(meta.get("profile"), meta.get("styles"), ROOT), pictures=not args.no_pictures)   # 인용·그림 자리 표시 —
+        if args.protection == "required":                      # 더 엄격한 쪽만 — preserve 는 명세 머리를 그대로 따른다
+            meta["protection"] = "required"
+        plan(blocks, styles_for(meta), pictures=not args.no_pictures,
+             layout=layout_for(meta))   # 인용·그림 자리 표시 —
     except SpecError as e:                                      # 한/글을 띄우기 전에 명세 오류(P-051)
         print("명세 오류: %s" % e)
         rep = _spec_fail_report(text, spec, suffix, started, "SpecError: %s" % e)   # 지난 실행 보고가 OK 로 남지 않게(D3-②-03)

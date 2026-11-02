@@ -1,0 +1,30 @@
+{
+ "id": "sdd-v1",
+ "version": 1,
+ "spec": "SDD-UML v1.0",
+ "doc_name": "소프트웨어설계기술서(SDD) 4·5장 작성분",
+ "doc_name_en": "Software Design Description",
+ "description": "SDD 4장(CSU 액티비티·시퀀스·클래스)·5장(CSC 상세 클래스·CSU 설명·설계 제한사항·함수설명) 기본 서식. 문서 서식은 doc-writer 의 technical-report. 다른 문서 템플릿·표 서식·표지 글자는 이 프로파일을 extends 하는 프로젝트 프로파일에서 바꾼다.",
+ "style": "sdd_style.puml",
+ "act_template": "ACT.puml",
+ "seq_template": "SEQ.puml",
+ "model_template": "model_template.json",
+ "font": {"name": "Malgun Gothic", "file": "malgun.ttf"},
+ "figure": {"dpi": 200, "body_w_mm": 150, "body_h_mm": 235, "min_pt": 8},
+ "constraint_rows": ["입력조건", "오류, 예외처리", "입력에 대한 응답 및 응답시간", "메모리 사용", "데이터 전송방법", "인터럽트 처리조건"],
+ "headings": {
+  "first": "개요",
+  "scope": "작성 범위",
+  "ch4": ["시스템 형상항목의 구조설계", "단위 소프트웨어 간 실행개념", "구성단위별 실행개념"],
+  "ch5": ["소프트웨어 형상항목 상세설계"],
+  "diagrams": {"ACT": "액티비티 다이어그램", "SEQ": "시퀀스 다이어그램", "CLS": "클래스 다이어그램"},
+  "csu5": ["CSU 설명", "설계 제한사항", "함수설명"]
+ },
+ "doc_writer": {
+  "template": "document_templates/technical-report/template.package.zip",
+  "profile": "technical-report",
+  "table_style": "document_templates/technical-report/table_style.json",
+  "keys": [],
+  "front": {}
+ }
+}

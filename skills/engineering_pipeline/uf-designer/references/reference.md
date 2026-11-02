@@ -16,9 +16,12 @@
     - <scenario>: <expected behavior>
     - <scenario>: <expected behavior>
 - Verification Plan:
-    Unit:        tests/unit/test_<uf_name>.py::<test_func>
-    Integration: tests/integration/test_<if_name>.py::<test_func>
-    Coverage:    >= 90%
+    Ownership: <UF-local | guard-rail+chain | IF-acceptance>
+    Unit Verification:
+      - <UF-local standalone or guard-rail test path::test_func; N/A for IF-acceptance>
+      - Coverage target: <>= 90% for UF-local; N/A for other owners>
+    Chain Verification:
+      - <IF-chain/acceptance test path::test_func; N/A for UF-local>
 - Evidence Pack Fields: scenario_id, run_id, metrics, environment, commit_sha
 ```
 
@@ -86,11 +89,25 @@ When a chain break is unavoidable, create an explicit conversion UF between them
 ## Verification Plan Format
 
 ```
-Unit:        tests/unit/test_normalize_frame.py::test_output_range_is_01
-             tests/unit/test_normalize_frame.py::test_none_input_raises
-             tests/unit/test_normalize_frame.py::test_zero_input
-Integration: tests/integration/test_if01_pipeline.py::test_full_preprocessing_chain
-Coverage:    >= 90%
+Ownership: UF-local
+Unit Verification:
+  - tests/unit/test_normalize_frame.py::test_output_range_is_01
+  - tests/unit/test_normalize_frame.py::test_none_input_raises
+  - tests/unit/test_normalize_frame.py::test_zero_input
+  - Coverage target: >= 90%
+Chain Verification: N/A — ownership: UF-local
 ```
 
 Each unit test name should describe the scenario being tested, not just the function name.
+For `guard-rail+chain`, name guard tests under Unit Verification and the IF-chain
+test under Chain Verification; standalone functional coverage is not required.
+For `IF-acceptance`, Unit Verification is N/A and the IF-acceptance test is required.
+
+## Canonical source and optional views
+
+`uf.md` is the only canonical UF definition. Generate per-IF `uf_split/` views only
+when requested or required by the project, using `scripts/uf_views.py`. Existing or
+required views are checked against source/view hashes and original blocks with
+`--check` (`--required` when required). Optional absence is not a gate failure.
+See `uf_views.md` for the supported bullet declaration syntax, legacy plans,
+manifest and protections against overwriting user edits.

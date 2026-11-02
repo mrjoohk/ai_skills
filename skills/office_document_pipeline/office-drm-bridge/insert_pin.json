@@ -1,0 +1,9 @@
+{
+ "dirs": {
+  "doc-writer/runtime": "a45e0d29f3ae0936",
+  "doc-writer/backends/hwp/scripts": "29a5e178d7924a94",
+  "sdd-uml/runtime": "1ee51f49505d3d04",
+  "sdd-uml/backends/plantuml/scripts": "737601c89cbfaaf7",
+  "icd-writer/runtime": "4b5fb56bb1666987"
+ }
+}

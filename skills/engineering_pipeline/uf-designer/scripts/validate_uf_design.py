@@ -3,7 +3,7 @@
 validate_uf_design.py — uf-designer output validator
 
 Usage:
-    python validate_uf_design.py uf.md
+    python -B validate_uf_design.py uf.md
 
 Exit codes:
     0 — all checks pass
@@ -14,6 +14,8 @@ import re
 import sys
 from pathlib import Path
 
+from uf_views import ViewError, parse_blocks
+
 
 def validate_uf_blocks(content: str) -> list[str]:
     failures = []
@@ -21,14 +23,15 @@ def validate_uf_blocks(content: str) -> list[str]:
     if len(content.strip()) < 200:
         return ["uf.md appears too short — likely incomplete"]
 
-    # 1. Must have at least one UF block
-    uf_ids = re.findall(r"UF-\d{2}-\d{2}", content)
-    if not uf_ids:
-        failures.append("No UF-##-## IDs found in uf.md")
-        return failures
+    # Only actual template declarations count; prose references are not definitions.
+    try:
+        definitions = parse_blocks(content.encode("utf-8"))
+    except ViewError as exc:
+        return [str(exc)]
 
     # 2. UF-IDs must follow UF-[parent_IF_num]-[seq] pattern and be sequential per IF
-    all_ids = re.findall(r"UF-(\d{2})-(\d{2})", content)
+    all_ids = [re.fullmatch(r"UF-(\d{2})-(\d{2})", block["uf_id"]).groups()
+               for block in definitions]
     by_if: dict[str, list[int]] = {}
     for if_num, uf_seq in all_ids:
         by_if.setdefault(if_num, []).append(int(uf_seq))
@@ -41,8 +44,7 @@ def validate_uf_blocks(content: str) -> list[str]:
             )
 
     # 3. Split content into individual UF blocks
-    blocks = re.split(r"(?=- UF-ID: UF-\d{2}-\d{2})", content)
-    blocks = [b for b in blocks if "- UF-ID:" in b]
+    blocks = [block["raw"].decode("utf-8-sig").replace("\r\n", "\n") for block in definitions]
 
     required_fields = [
         "- UF-ID:",
@@ -55,7 +57,7 @@ def validate_uf_blocks(content: str) -> list[str]:
         "- Evidence Pack Fields:",
     ]
 
-    for block in blocks:
+    for definition, block in zip(definitions, blocks):
         uf_match = re.search(r"UF-\d{2}-\d{2}", block)
         label = uf_match.group() if uf_match else "UNKNOWN"
 
@@ -119,7 +121,7 @@ def validate_uf_blocks(content: str) -> list[str]:
         else:
             failures.append(f"{label}: Edge Cases section not found")
 
-        # 9. Verification Plan: must name at least one Unit test function path
+        # 9. Verification ownership controls which verification paths are required.
         verif_section = re.search(
             r"- Verification Plan:\s*\n(.*?)(?=\n- Evidence Pack Fields:|\Z)",
             block,
@@ -127,14 +129,26 @@ def validate_uf_blocks(content: str) -> list[str]:
         )
         if verif_section:
             verif_body = verif_section.group(1)
-            if "Unit:" not in verif_body:
-                failures.append(f"{label}: Verification Plan missing 'Unit:' test path")
-            if "::" not in verif_body:
-                failures.append(
-                    f"{label}: Verification Plan has no test function (expected path::test_func)"
-                )
-            if "Coverage:" not in verif_body:
-                failures.append(f"{label}: Verification Plan missing 'Coverage:' field")
+            owner = definition["verification_owner"]
+            if owner not in {"UF-local", "guard-rail+chain", "IF-acceptance"}:
+                failures.append(f"{label}: Verification Plan missing or invalid Ownership")
+            unit = re.search(r"(?:Unit Verification|Unit):\s*(.*?)(?=\n\s*(?:Chain Verification|Integration):|\Z)",
+                             verif_body, re.DOTALL)
+            chain = re.search(r"(?:Chain Verification|Integration):\s*(.*)", verif_body, re.DOTALL)
+            if owner in {"UF-local", "guard-rail+chain"}:
+                if not unit or not re.search(r"tests/[^\s]+::[A-Za-z_]\w*", unit[1]):
+                    failures.append(f"{label}: {owner} requires a named Unit Verification path::test_func")
+            if owner in {"guard-rail+chain", "IF-acceptance"}:
+                if not chain or not re.search(r"tests/[^\s]+::[A-Za-z_]\w*", chain[1]):
+                    failures.append(f"{label}: {owner} requires a named Chain Verification path::test_func")
+            if owner == "UF-local":
+                coverage = re.search(r"Coverage(?: target)?:\s*>=?\s*(\d+)%", verif_body)
+                if not coverage or int(coverage[1]) < 90:
+                    failures.append(f"{label}: UF-local requires a coverage target >= 90%")
+            if unit is None:
+                failures.append(f"{label}: Verification Plan missing Unit Verification declaration (N/A allowed for IF-acceptance)")
+            if chain is None:
+                failures.append(f"{label}: Verification Plan missing Chain Verification declaration (N/A allowed for UF-local)")
         else:
             failures.append(f"{label}: Verification Plan section not found")
 
@@ -158,8 +172,10 @@ def check_io_chain(content: str) -> list[str]:
     ]
 
     # Group UF blocks by parent IF
-    blocks = re.split(r"(?=- UF-ID: UF-\d{2}-\d{2})", content)
-    blocks = [b for b in blocks if "- UF-ID:" in b]
+    try:
+        blocks = [block["raw"].decode("utf-8-sig") for block in parse_blocks(content.encode("utf-8"))]
+    except ViewError:
+        return []  # Report malformed declarations once, in the structural gate.
 
     by_if: dict[str, list[tuple[str, str, str]]] = {}
     for block in blocks:
@@ -199,7 +215,7 @@ def check_io_chain(content: str) -> list[str]:
 
 def main():
     if len(sys.argv) < 2:
-        print("Usage: python validate_uf_design.py uf.md")
+        print("Usage: python -B validate_uf_design.py uf.md")
         sys.exit(1)
 
     uf_path = sys.argv[1]
@@ -218,7 +234,7 @@ def main():
     )
 
     if not all_issues:
-        uf_count = len(re.findall(r"UF-\d{2}-\d{2}", content))
+        uf_count = len(parse_blocks(content.encode("utf-8")))
         print(f"✅ UF design passed all checks ({uf_count} UF blocks validated)")
         sys.exit(0)
     else:

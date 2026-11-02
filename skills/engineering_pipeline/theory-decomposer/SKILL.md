@@ -13,8 +13,6 @@ description: >
   physics/domain model without a reference implementation. Also trigger when the user has
   a theory or phenomenon description and wants equation-level design artifacts
   (eq.md, theory_tree.md) before implementation.
-user-invocable: true
-allowed-tools: Read, Write, WebSearch, WebFetch
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.

@@ -7,6 +7,7 @@ templates produce template_modeled=false. All document writes stay in a temporar
 directory. This checks authoring logic, not HWP application or layout compatibility.
 --sum-negative-control is a legacy numbering stress-fixture option used in tests.
 """
+import argparse
 import hashlib
 import json
 import re
@@ -17,13 +18,15 @@ import time
 from pathlib import Path, PureWindowsPath
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+from _paths import project_root  # noqa: E402
+ROOT = project_root(HERE)
 T = HERE / "tests"
 MARK = "doc-writer/fake_write"                                 # 결과 JSON 표지 — 지난 가짜 쓰기 결과만 덮는다(검토 D7-②-01)
 sys.path.insert(0, str(T))
 sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent / "backends" / "hwp" / "tests"))
-sys.path.insert(0, str(ROOT / "tools" / "hwpx-drm" / "tests"))
+_FAKES = HERE.parent / "backends" / "hwp" / "tests"     # 가짜 한/글 — 스킬 안이 있으면 그것만
+sys.path.insert(0, str(_FAKES if _FAKES.is_dir() else ROOT / "tools" / "hwpx-drm" / "tests"))
 import write_doc as wd                      # noqa: E402
 import hwp_session as hs                    # noqa: E402
 import hwpx_api as api                      # noqa: E402
@@ -36,6 +39,25 @@ def template(profile=None):
     """Load the selected profile's simulation model; never open the document in COM."""
     data = wd.profiles.load_profile(profile, ROOT)
     return (Path(data["_path"]).parent / data["model_hwpml"]).read_text(encoding="utf-8")
+
+
+def profile_for_template(path):
+    """명세에 profile 이 없을 때 — 템플릿 파일 해시(template_sha256)가 같은 설치 프로파일(프로젝트 document_templates/* 먼저, 그다음
+    스킬 templates/*)을 흉내 모형으로 고른다. 프로젝트 고유·보호 템플릿도 그 프로젝트가 모형을 두면 가짜 쓰기가 같은 표지 키로 돈다.
+    → 프로파일 dict 또는 None."""
+    try:
+        digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+    for d in (ROOT / "document_templates", HERE.parent / "templates"):
+        for pj in sorted(d.glob("*/profile.json")):
+            try:
+                data = wd.profiles.load_profile(str(pj.resolve()), ROOT)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue                                       # 다른 꼴의 프로파일(sdd-uml 등)은 건너뛴다
+            if data.get("template_sha256") == digest and data.get("model_hwpml"):
+                return data
+    return None
 
 
 COMMON = "document_templates/technical-report/template.package.zip"
@@ -84,11 +106,14 @@ class Extra(FakeHwp):
         return ok
 
 
-def want_newnums(blocks, pics):
+def want_newnums(blocks, pics, float_tables=False):
     """명세 블록 → 작성기가 넣어야 할 새 번호 [[개체 태그, [[종류, 번호]]]] — 작성기 plan 과 따로 같은 규칙을 센다: 첫 그림(그림
-    넣기일 때) 그림 1 · 첫 캡션 표 표 1 · 캡션 없는 표 뒤 첫 캡션 표 그 명세 번호."""
+    넣기일 때) 그림 1 · 첫 캡션 표 표 1 · 캡션 없는 표 뒤 첫 캡션 표 그 명세 번호. float_tables(layout.table_float): 배치 표에는
+    표 새 번호를 넣지 않는다(drmHWP P-071 실측 F-322 — 표 뒤에 놓여 다음 표 번호를 되돌림)."""
     out, nt, after_plain, fig = [], 0, True, False
     for b in blocks[1:]:
+        if b["kind"] == "table" and float_tables:
+            continue
         if b["kind"] == "table" and b["caption"]:
             nt += 1
             if after_plain:
@@ -118,12 +143,17 @@ def run(spec_path, dummy=False, sum_negative=False):
     meta, blocks = wd.parse_spec(spec)
     figs = [b for b in blocks if b["kind"] == "figure"]
     profile = wd.profiles.load_profile(meta.get("profile"), ROOT)
-    profile_dir = Path(profile["_path"]).parent
     template_source = ROOT / PureWindowsPath(meta["template"]).as_posix()
+    auto = None if meta.get("profile") or wd.outside(meta["template"]) else profile_for_template(template_source)
+    if auto and auto["_path"] != profile["_path"]:
+        profile = auto
+    else:
+        auto = None
+    profile_dir = Path(profile["_path"]).parent
     modeled = (not wd.outside(meta["template"]) and template_source.is_file()
                and hashlib.sha256(template_source.read_bytes()).hexdigest() == profile.get("template_sha256")
                and hashlib.sha256((profile_dir / profile["model_hwpml"]).read_bytes()).hexdigest() == profile.get("model_sha256"))
-    styles = wd.profiles.resolve_styles(meta.get("profile"), meta.get("styles"), ROOT)
+    styles = wd.profiles.resolve_styles(meta.get("profile") or (profile["_path"] if auto else None), meta.get("styles"), ROOT)
     modeled = modeled and styles == profile["styles"]
     model_check = (template_model.compare_model(template_source, profile_dir / profile["model_hwpml"])
                    if modeled else {"passed": False, "reason": "Template/model hash binding or style mapping differs"})
@@ -157,7 +187,11 @@ def run(spec_path, dummy=False, sum_negative=False):
         out = {"spec": Path(spec_path).as_posix(), "dummy_all_png": dummy, "figure_files": len(dummies),
                "sum_negative_control": sum_negative, "model_check": model_check,
                "checks": {"spec": {"template_modeled": modeled}}}   # '\\' 꼴도(D2F-N03)
-        tpl_hwpml = template() if not meta.get("profile") or meta.get("profile") == "technical-report" else template(meta["profile"])
+        if auto:
+            tpl_hwpml = (profile_dir / profile["model_hwpml"]).read_text(encoding="utf-8")
+            out["profile_auto"] = profile["id"]
+        else:
+            tpl_hwpml = template() if not meta.get("profile") or meta.get("profile") == "technical-report" else template(meta["profile"])
         modes = ((True, "ok"), (False, "ok"), (True, "ignore"))
         for pics, mode in modes:
             f = Extra(docs={tpl.name: tpl_hwpml})
@@ -202,7 +236,7 @@ def run(spec_path, dummy=False, sum_negative=False):
                               "first_mismatch_like_step7": bool(bad) and bad[0]["want"].replace("그림 1 ", "그림 2 ", 1) == bad[0]["got"]})
                 out["checks"][key] = c
                 continue
-            want_nn = want_newnums(blocks, pics)
+            want_nn = want_newnums(blocks, pics, bool((r.get("layout") or {}).get("table_float")))
             out["checks"][key] = {
                 "ok": r["ok"] is True,
                 "no_warnings": not r["warnings"],
@@ -231,14 +265,24 @@ def run(spec_path, dummy=False, sum_negative=False):
 
 
 def main(argv=None):
+    global ROOT
     from _console import configure_console
     configure_console()
-    argv = sys.argv[1:] if argv is None else argv
-    flags = {a for a in argv if a.startswith("--")}
-    args = [a for a in argv if not a.startswith("--")]
-    if len(args) != 2 or flags - {"--dummy", "--sum-negative-control"}:
-        print(__doc__)
-        return 2
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("spec")
+    parser.add_argument("report")
+    parser.add_argument("--project-root", help="작업 프로젝트(기본: AI_PROJECT_ROOT 또는 실행 프로젝트)")
+    parser.add_argument("--dummy", action="store_true")
+    parser.add_argument("--sum-negative-control", action="store_true")
+    try:
+        opt = parser.parse_args(argv)
+    except SystemExit as exc:
+        return exc.code
+    if opt.project_root:
+        ROOT = project_root(HERE, explicit=opt.project_root)
+        wd.ROOT = ROOT
+    args = [str(ROOT / opt.spec), str(ROOT / opt.report)]
+    flags = {name for name, on in (("--dummy", opt.dummy), ("--sum-negative-control", opt.sum_negative_control)) if on}
     res = Path(args[1])
 
     def dump(o):

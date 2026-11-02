@@ -1,0 +1,19 @@
+@startuml D-XXX-YYY-SFR-001_SEQ
+!include sdd_style.puml
+' ── 시퀀스 다이어그램 견본 (규격 4.3 S-1~S-6) ───────────────────────────────
+'  · 참여자: 이 CSU 클래스 인스턴스 = participant ":<클래스명>" (스테레오타입 없음, model.json 클래스와 같은 이름)
+'            상대 = participant ":<이름>" <<CSC>> | <<CSU>> | <<외부 SW>> | <<HW>> , 사람 = actor 사용자
+'  · 맨 왼쪽 = 시작시키는 쪽. 동기 호출(->)은 받는 클래스의 연산 이름 그대로 'op(인자)' — check R-1 이 대조한다
+'  · 네트워크·IPC 메시지 = 비동기(->>) '메시지명 (데이터형/ICD ID)'. 반환(-->)은 값이 있을 때만
+'  · 반복·조건·병렬 = loop / alt-else / opt / par 조각. 자기호출 'Loop' 금지. autonumber 필수
+autonumber
+participant ":<시작시키는 쪽>" as SRC <<CSC>>
+participant ":<클래스명>" as C1
+participant ":<상대 이름>" as EXT <<외부 SW>>
+
+SRC -> C1 : <연산>()
+loop <반복 조건>
+  EXT ->> C1 : <메시지명> (<데이터형>)
+  C1 -> C1 : <연산>(<인자>)
+end
+@enduml

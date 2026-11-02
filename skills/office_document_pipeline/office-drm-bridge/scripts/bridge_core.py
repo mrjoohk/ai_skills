@@ -10,10 +10,12 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import time
+from pathlib import Path
 
-VERSION = "1.2"
+VERSION = "1.6"
 ID_RE = re.compile(r"^\d{6}_\d{6}_[0-9a-f]{4}$")
 CELL_RE = re.compile(r"^[A-Z]{1,3}[0-9]{1,7}$")
 OFFICE_EXT = {".xlsx", ".xlsm", ".xlsb", ".xls", ".docx", ".docm", ".doc",
@@ -25,27 +27,61 @@ MAX_BODY_CHARS = 1000000
 MAX_QUEUE = 20
 TIMEOUT_SEC = 300
 TOP_KEYS = {"id", "op", "path", "args", "reason", "plan_ref", "created"}
-OFFICE_OPS = ("read", "search", "dump", "protect", "replace", "fill")
-HWPX_OPS = ("inspect", "outline", "tables", "fields", "search", "verify", "fill", "replace", "insert", "figpack", "images")
-OPS = ("read", "search", "dump", "protect", "replace", "fill", "purge",
-       "inspect", "outline", "tables", "fields", "verify", "insert", "figpack", "images")       # 모든 백엔드 연산의 합집합
+OFFICE_OPS = ("read", "search", "dump", "protect", "replace", "fill", "render")
+HWPX_OPS = ("inspect", "outline", "tables", "fields", "search", "verify", "fill", "replace", "insert", "figpack", "images",
+            "write", "sdd", "icd")
+OPS = ("read", "search", "dump", "protect", "replace", "fill", "render", "purge",
+       "inspect", "outline", "tables", "fields", "verify", "insert", "figpack", "images", "write", "sdd",
+       "icd")   # 모든 백엔드 연산의 합집합
 HWPX_EXT = {".hwpx", ".hwp"}
 HWPX_OUT_EXT = {".hwpx"}                 # 한/글 쓰기 결과는 HWPX 로만 저장된다
 HWPX_TIMEOUT_SEC = 900                   # 요청 전체. 한/글 COM 호출 하나는 HWPX_COM_TIMEOUT 에서 먼저 끊긴다
 HWPX_COM_TIMEOUT = 120
 SEARCH_MAX_AGE_SEC = 24 * 3600           # replace 가 근거로 삼는 search 의 최대 나이
 IDENT_RE = re.compile(r"^[A-Za-z0-9_.]{1,64}$")
-# insert: 현재 프로젝트의 끼워 넣기 도구만 실행한다.
-INSERT_SCRIPT = ("tools", "doc-writer", "insert_doc.py")
-FIGPACK_SCRIPT = ("tools", "doc-writer", "figure_pack.py")   # figpack(P-052): 출처 그림을 그림 하나짜리 보호 문서로 나눔
-TOOL_OPS = ("insert", "figpack")                             # 작업 트리 도구를 부르는 연산 — 지문(insert_pin.json) 대조
+# 작성 도구는 같은 skills 폴더에 설치된 doc-writer 스킬의 runtime/ 이다(v1.3 — 프로젝트 tools/ 를 쓰지 않는다).
+SKILLS_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__", "."))), "..", ".."))
+INSERT_SCRIPT = ("doc-writer", "runtime", "insert_doc.py")
+FIGPACK_SCRIPT = ("doc-writer", "runtime", "figure_pack.py")   # figpack(P-052): 출처 그림을 그림 하나짜리 보호 문서로 나눔
+WRITE_SCRIPT = ("doc-writer", "runtime", "write_doc.py")       # write: 템플릿 + 내용 명세(.md) → 새 문서(.hwpx)
+FAKE_SCRIPT = ("doc-writer", "runtime", "fake_write.py")       # write 앞 가짜 한/글 쓰기(판정 게이트 — 한/글을 띄우지 않는다)
+SDD_SCRIPT = ("sdd-uml", "runtime", "sdd_uml.py")              # sdd: SDD 4·5장 그림(PlantUML — Windows 맑은 고딕·jar 내장 dot)·검사·명세
+ICD_SCRIPT = ("icd-writer", "runtime", "icd_render_check.py")  # icd: ICD 그림(sdd-uml PlantUML 엔진 — 같은 jar·맑은 고딕)·검사
+TOOL_OPS = ("insert", "figpack", "write", "sdd", "icd")        # 작성 도구를 부르는 연산 — 지문(insert_pin.json) 대조
+SDD_STEPS = ("all", "doctor", "merge")
+SDD_MERGE_MAX = 30                                             # merge: 함께 취합할 모델 수 상한
+SDD_TIMEOUT_SEC = 1800                   # sdd all: 그림이 많으면(수십 장) 수 분
+SDD_SPEC_MARK = "sdd_uml.py build 가 만든다"   # sdd 가 다시 써도 되는 명세(그 도구가 만든 것)의 첫 줄 표지
+SDD_ENV_BLOCK = ("SDD_UML_FONT", "GRAPHVIZ_DOT")   # 워커에 있으면 팀 고정 그림(맑은 고딕·jar 내장 dot)이 아니다
+SDD_EXIT = {0: "통과(작성 필요는 남을 수 있다 — 보고 needs)", 1: "규칙 위반·자동 고침 위험(보고 lint·render·check·build)",
+            2: "모델·프로파일·사용법 오류", 3: "환경(java·jar·dot·글꼴)"}
+ICD_TIMEOUT_SEC = 1800                   # icd: 그림이 많으면(수십 장) 수 분
+ICD_MAX_FIGS = 400                       # icd: uml 폴더 한 곳의 그림 원본 상한
+ICD_REPORT = "icd_render_report.json"    # icd: uml 폴더 옆 보고 — 그 도구가 만든 것만 다시 쓴다
+ICD_REPORT_MARK = '"tool": "icd_render_check"'
+ICD_EXIT = {0: "통과", 1: "규칙 위반·그리지 않은 그림(보고 icd_render_report.json 의 figures.*.lint·problems)",
+            2: "사용법(인자·폴더 없음)", 3: "환경·프로파일(java·jar·dot·글꼴 — 제출용 그림을 그릴 수 없다)"}
+WRITE_TIMEOUT_SEC = 3600                 # write 요청의 실제 쓰기(긴 문서 — 단계 bat 와 같은 여유)
+WRITE_COM_TIMEOUT = 1800                 # write_doc --timeout (한/글 호출 하나)
+FAKE_TIMEOUT_SEC = 1800                  # write 앞 가짜 쓰기 게이트(세 갈래 흉내 — 긴 명세는 수 분~십수 분)
+FAKE_MARK = "doc-writer/fake_write"      # 가짜 쓰기 결과 JSON 의 표지
+FIG_LINE = re.compile(r'^!\[([^\]]*)\]\(([^)"]*?)(?:\s+"(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)")?\)\s*$')   # write_doc.FIG_RX 와 같은 꼴
+PROFILE_RE = re.compile(r"^[a-z0-9-]{1,64}$")
 ONLY_RE = re.compile(r"^\d{1,3}(,\d{1,3}){0,199}$")
+# render(v1.5): 슬라이드·쪽·차트 번호 1,3-5 — render_office_doc.PAGES_RE 와 같은 꼴
+PAGES_RE = re.compile(r"^\d{1,4}(-\d{1,4})?(,\d{1,4}(-\d{1,4})?){0,199}$")
 # 블록 명세의 그림 줄 — 도구(insert_doc.parse_blocks)가 받는 꼴보다 좁게: 이 꼴이 아닌 '](hwpx:' 줄·'![' 줄은 거절(검토 D1-06)
 INSERT_FIG_LINE = re.compile(r'^!\[[^\]]*\]\(hwpx:([^)"#\s][^)"#]*)#\d{1,3}(?:[ \t]+"\d+(?:\.\d+)?x\d+(?:\.\d+)?")?\)$')
+# 그림 파일 줄(P-053): 실제 삽입 지원 여부는 배포된 insert 도구의 명세 계약을 따른다.
+INSERT_IMG_LINE = re.compile(r'^!\[[^\]]*\]\(([^)"#\s][^)"#]*)(?:[ \t]+"\d+(?:\.\d+)?x\d+(?:\.\d+)?")?\)$')
+IMG_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".wmf", ".emf"}   # wmf·emf: 한/글 그림 넣기가 읽는 벡터 그림(P-078 SUM 그림 1)
 SPEC_EXT = {".md"}
-# insert 도구 코드는 작업 트리(tools/)에 있어 원격으로 고칠 수 있다 — 배포 bat 가 적은 지문과 같을 때만 실행한다(검토 D1-01)
+# 작성 도구 코드가 설치 때와 달라지면(원격 수정 등) 실행하지 않는다 — 스킬과 함께 배포한 지문과 같을 때만(검토 D1-01)
 INSERT_PIN = os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__", "."))), "..", "insert_pin.json")
-INSERT_PIN_DIRS = (("tools", "doc-writer"), ("tools", "hwpx-drm", "scripts"))
+INSERT_PIN_DIRS = (("doc-writer", "runtime"), ("doc-writer", "backends", "hwp", "scripts"))
+SDD_PIN_DIRS = (("sdd-uml", "runtime"), ("sdd-uml", "backends", "plantuml", "scripts"))
+ICD_PIN_DIRS = (("icd-writer", "runtime"),)      # icd 도구는 sdd-uml 엔진·lint 도 불러 쓴다 — 두 스킬 지문을 함께 본다
+PIN_DIRS_BY_SKILL = {"doc-writer": INSERT_PIN_DIRS, "sdd-uml": SDD_PIN_DIRS, "icd-writer": ICD_PIN_DIRS + SDD_PIN_DIRS}
 # insert 표준출력은 결과 줄·보고 경로만 — 실패 사유(문서 글자가 들어갈 수 있다)는 quarantine 의 보고에서 읽는다
 STATUS_PREFIX_INSERT = ("OK —", "보고:", "경고:")
 
@@ -77,6 +113,9 @@ ARGS = {
     "fill":    {"data": ("csv", True), "sheet": ("str", 64), "cell": ("cell",),
                 "no_header": ("bool",), "out": ("out",)},
     "purge":   {"target_id": ("id", True)},
+    # render(v1.5): 슬라이드(PowerPoint)·쪽(Word)·차트(Excel)를 평문 그림으로 — 기본 출력은 quarantine/<id>_render/,
+    # out_dir 을 주면 output_docs·review_docs 아래 새 폴더
+    "render":  {"out_dir": ("out",), "pages": ("str", 200), "width": ("int", 320, 4000)},
 }
 
 
@@ -101,7 +140,16 @@ HWPX_ARGS = {
 
 for _op in ("protect", "replace", "fill"):
     ARGS[_op]["protection"] = ("choice", "preserve", "required")
-for _op in ("verify", "fill", "replace", "insert", "figpack"):
+# write: path = 내용 명세(.md, output_docs·review_docs 아래). 출력·템플릿·표 서식은 명세 json 머리(out·template·table_style)
+HWPX_ARGS["write"] = {"no_pictures": ("bool",)}
+# sdd: path = 설계 모델(model.json, output_docs·review_docs 아래). step all = gen·lint·render·check·build(명세 out), doctor = 환경 점검,
+# merge = path + models(나머지 model.json 목록)를 모아 전체 실행 개념도(merge_out 폴더 — EXEC_ALL 그림·보고, P-084)
+HWPX_ARGS["sdd"] = {"step": ("choice",) + SDD_STEPS, "profile": ("str", 64), "out": ("out",), "relayout": ("bool",),
+                    "models": ("paths",), "merge_out": ("out",)}
+# icd: path = ICD 그림 원본 폴더(이름 uml, output_docs·review_docs 아래). 그림은 옆 img/, 보고는 옆 icd_render_report.json.
+# templates = 견본 이름(IFC_*)·자리 글자 허용(템플릿 폴더 검사), profile = 그림 크기 규칙 프로파일 id. 초안(--draft)은 없다
+HWPX_ARGS["icd"] = {"templates": ("bool",), "profile": ("str", 64)}
+for _op in ("verify", "fill", "replace", "insert", "figpack", "write"):
     HWPX_ARGS[_op]["protection"] = ("choice", "preserve", "required")
 
 
@@ -233,15 +281,28 @@ def check_search_precondition(root, search_id, mapping, src_real):
         raise Reject("search_id: search 이후 파일이 바뀌었다 — search 를 다시 실행한다")
 
 
-def insert_fingerprint(root):
-    """작성기와 HWP backend 코드 폴더(*.py)의 배포 지문."""
-    return {"/".join(d): tree_sha(os.path.join(root, *d)) for d in INSERT_PIN_DIRS}
+def insert_fingerprint(skills=None):
+    """작성 도구 코드 폴더(*.py)의 배포 지문 — skills 폴더 기준. doc-writer(작성기·HWP backend)는 늘, sdd-uml(작성기·PlantUML
+    backend)·icd-writer(ICD 그림 도구)는 설치돼 있을 때만 싣는다."""
+    out = {}
+    for d in INSERT_PIN_DIRS + SDD_PIN_DIRS + ICD_PIN_DIRS:
+        sha = tree_sha(os.path.join(skills or SKILLS_DIR, *d))
+        if sha is not None or d in INSERT_PIN_DIRS:
+            out["/".join(d)] = sha
+    return out
+
+
+def write_pin(skills=None):
+    """현재 작성 도구 지문을 insert_pin.json 에 적는다(도구를 검토한 뒤 — 설치본은 라이브러리가 적은 지문을 함께 싣는다)."""
+    with open(INSERT_PIN, "w", encoding="utf-8") as f:
+        json.dump({"dirs": insert_fingerprint(skills)}, f, indent=1)
+        f.write("\n")
 
 
 def check_insert(root, spec):
     """insert 선행조건 → (명세 실경로, 도구 실경로, 명세 글). 명세는 저장소 안 output_docs·review_docs 의 .md(UTF-8), 그 안의
-    그림 줄은 좁은 꼴(INSERT_FIG_LINE)이고 출처는 저장소 안·bridge/·.git 밖의 .hwpx·.hwp 파일이어야 한다. 도구는 이 저장소의
-    tools/doc-writer 이고, 도구 코드 지문이 배포 때 적은 값(insert_pin.json)과 같아야 한다."""
+    그림 줄은 좁은 꼴(INSERT_FIG_LINE·INSERT_IMG_LINE)이고 출처는 저장소 안·bridge/·.git 밖의 문서 또는 그림 파일이어야 한다. 도구는 이 저장소의
+    스킬 doc-writer/runtime 이고, 도구 코드 지문이 배포 때 적은 값(insert_pin.json)과 같아야 한다."""
     real = resolve_inside(root, spec)
     if os.path.splitext(real)[1].lower() not in SPEC_EXT:
         raise Reject("spec: .md 만 쓸 수 있다")
@@ -257,14 +318,19 @@ def check_insert(root, spec):
     except (OSError, UnicodeDecodeError):
         raise Reject("spec: UTF-8 로 읽지 못했다")
     body = re.sub(r"<!--.*?-->", "", text, flags=re.S)
-    srcs = []
+    srcs, imgs = [], []
     for ln in body.splitlines():
         ln = ln.rstrip()
         if "](hwpx:" in ln or ln.lstrip().startswith("!["):
             g = INSERT_FIG_LINE.match(ln)
-            if not g:
-                raise Reject("spec 그림 줄 꼴이 틀렸다(줄 처음 '![캡션](hwpx:경로#번호 \"가로x세로\")', 경로에 '#' 없음)")
-            srcs.append(g.group(1))
+            i = None if g or "](hwpx:" in ln else INSERT_IMG_LINE.match(ln)
+            if not g and not i:
+                raise Reject("spec 그림 줄 꼴이 틀렸다(줄 처음 '![캡션](hwpx:경로#번호 \"가로x세로\")' 또는 "
+                             "'![캡션](그림.png \"가로x세로\")', 경로에 '#' 없음)")
+            if i:
+                imgs.append(i.group(1))
+            else:
+                srcs.append(g.group(1))
     for src in srcs:
         try:
             fig = resolve_inside(root, src.strip())
@@ -276,23 +342,264 @@ def check_insert(root, spec):
             raise Reject("spec 그림 출처: 이 위치의 파일은 입력으로 쓸 수 없다")
         if not os.path.isfile(fig):
             raise Reject("spec 그림 출처: 파일이 없다")
+    for src in imgs:
+        try:
+            fig = resolve_inside(root, src.strip())
+        except Reject:
+            raise Reject("spec 그림 파일: 저장소 밖 경로는 쓸 수 없다")
+        if os.path.splitext(fig)[1].lower() not in IMG_EXT:
+            raise Reject("spec 그림 파일: 허용되지 않은 확장자")
+        if _top_dir(root, fig) in [_norm(d) for d in BLOCKED_SRC_DIRS]:
+            raise Reject("spec 그림 파일: 이 위치의 파일은 입력으로 쓸 수 없다")
+        if not os.path.isfile(fig):
+            raise Reject("spec 그림 파일: 파일이 없다")
     return real, check_tool(root, INSERT_SCRIPT, "insert"), text
 
 
 def check_tool(root, script, op):
-    """작업 트리 도구 → 실경로. 그 도구가 이 저장소에 있고, 도구 코드 지문이 배포 때 적은 값(insert_pin.json)과 같아야 한다
-    (검토 D1-01 — 원격으로 고친 코드를 워커가 실행하지 않게)."""
-    tool = os.path.realpath(os.path.join(root, *script))
+    """고정된 공용/설치 도구의 실경로와 배포 지문을 검사한다. 작업 프로젝트는 별도 CLI 인자로 전달한다."""
+    tool = os.path.realpath(os.path.join(SKILLS_DIR, *script))
     if not os.path.isfile(tool):
-        raise Reject("%s: 이 저장소에 %s 가 없다" % (op, "/".join(script)))
+        raise Reject("%s: 스킬에 %s 가 없다 — %s 스킬을 runtime 까지 설치한다" % (op, "/".join(script), script[0]))
     try:
         with open(INSERT_PIN, encoding="utf-8") as f:
             pin = json.load(f)
     except (OSError, ValueError):
         raise Reject("%s: 배포 지문(insert_pin.json)이 없다 — 현재 도구 검토 후 지문을 기록한다" % op)
-    if not isinstance(pin, dict) or pin.get("dirs") != insert_fingerprint(root):
+    cur = insert_fingerprint()
+    keys = ["/".join(d) for d in PIN_DIRS_BY_SKILL[script[0]]]
+    dirs = pin.get("dirs") if isinstance(pin, dict) else None
+    if not isinstance(dirs, dict) or any(cur.get(k) is None or dirs.get(k) != cur.get(k) for k in keys):
         raise Reject("%s: 도구 코드가 배포 때와 다르다(insert_pin.json 지문) — 변경 검토 후 지문을 갱신한다" % op)
     return tool
+
+
+def _spec_head(text):
+    m = re.search(r"```json[ \t]*\r?\n(.*?)\r?\n```", text, re.S)
+    try:
+        head = json.loads(m.group(1)) if m else None
+    except ValueError:
+        head = None
+    if not isinstance(head, dict):
+        raise Reject("명세: ```json 머리({이름: 값})를 읽지 못했다")
+    return head
+
+
+def _inside_file(root, p, what, exts):
+    if not isinstance(p, str) or not p:
+        raise Reject("명세 %s: 경로 글자여야 한다" % what)
+    try:
+        real = resolve_inside(root, p.strip())
+    except Reject:
+        raise Reject("명세 %s: 저장소 밖 경로는 쓸 수 없다" % what)
+    if exts is not None and os.path.splitext(real)[1].lower() not in exts:
+        raise Reject("명세 %s: 허용되지 않은 확장자" % what)
+    if _top_dir(root, real) in [_norm(d) for d in BLOCKED_SRC_DIRS]:
+        raise Reject("명세 %s: 이 위치의 파일은 입력으로 쓸 수 없다" % what)
+    return real
+
+
+def check_write(root, real):
+    """write 선행조건 → {spec_text, out, template, protection_required}. 명세(path)는 output_docs·review_docs 아래 UTF-8 .md,
+    json 머리의 template(.hwpx·.hwp·.package.zip)·table_style(.json)은 저장소 안 실제 파일, profile 은 설치된 이름 또는 저장소 안
+    .json, 그림 줄의 경로는 저장소 안·bridge/·.git 밖(있는 파일은 그림 확장자 — 없으면 작성기가 자리 표시), out 은
+    output_docs·review_docs 아래 아직 없는 .hwpx."""
+    if _top_dir(root, real) not in [_norm(d) for d in OUT_DIRS]:
+        raise Reject("path: 작성 명세는 %s 아래 .md 만 쓸 수 있다" % ", ".join(OUT_DIRS))
+    if os.path.getsize(real) > MAX_REQ_BYTES:
+        raise Reject("path: 명세가 너무 크다")
+    try:
+        with open(real, "rb") as f:
+            text = f.read().decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        raise Reject("path: 명세를 UTF-8 로 읽지 못했다")
+    head = _spec_head(text)
+    tpl = _inside_file(root, head.get("template"), "template", HWPX_EXT | {".zip"})
+    if not os.path.isfile(tpl):
+        raise Reject("명세 template: 파일이 없다")
+    if head.get("table_style") is not None:
+        ts = _inside_file(root, head["table_style"], "table_style", {".json"})
+        if not os.path.isfile(ts):
+            raise Reject("명세 table_style: 파일이 없다")
+    prof = head.get("profile")
+    if prof is not None and not (isinstance(prof, str) and PROFILE_RE.match(prof)):
+        if not os.path.isfile(_inside_file(root, prof, "profile", {".json"})):
+            raise Reject("명세 profile: 파일이 없다")
+    if head.get("protection", "preserve") not in ("preserve", "required"):
+        raise Reject("명세 protection: preserve 또는 required")
+    if not isinstance(head.get("out"), str):
+        raise Reject("명세 out: 경로 글자여야 한다")
+    out = _resolve_out(root, head["out"], tpl, HWPX_OUT_EXT, ".hwpx")
+    required = head.get("protection") == "required" or drm_signature(tpl) is True
+    body = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    for ln in body.splitlines():
+        g = FIG_LINE.match(ln.rstrip())
+        if g and g.group(2).strip():                             # 없는 그림은 작성기가 자리 표시로 둔다 — 있는 파일만 확장자를 본다
+            fig = _inside_file(root, g.group(2), "그림", None)
+            if os.path.isfile(fig) and os.path.splitext(fig)[1].lower() not in IMG_EXT:
+                raise Reject("명세 그림: 허용되지 않은 확장자")
+            if drm_signature(fig) is True:
+                required = True
+    return {"spec_text": text, "out": out, "template": tpl, "protection_required": required}
+
+
+def _write_report(out, no_pictures=False):
+    stem, _ = os.path.splitext(out)
+    return stem + (".nopic" if no_pictures else "") + ".write_report.md"
+
+
+def _write_md(out):
+    return os.path.join(os.path.dirname(out), "md", os.path.splitext(os.path.basename(out))[0] + ".md")
+
+
+def gate_verdict(path):
+    """가짜 쓰기 결과 JSON → (통과, 실패한 판정 이름들, template_modeled). 템플릿 모형 일치(template_modeled)는 판정에서 뺀다 —
+    프로젝트 고유·보호 템플릿은 모형이 없어도 작성 논리(인용·캡션·번호·표 여백·글자 검사)는 공통 모형으로 본다."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return False, ["결과 JSON 없음"], None
+    if not isinstance(d, dict) or d.get("tool") != FAKE_MARK or d.get("error") or not isinstance(d.get("checks"), dict):
+        return False, ["가짜 쓰기 오류"], None
+    checks = d["checks"]
+    modeled = (checks.get("spec") or {}).get("template_modeled")
+    failed = ["%s.%s" % (g, k) for g, c in sorted(checks.items()) if isinstance(c, dict)
+              for k, v in sorted(c.items()) if v is not True and k != "template_modeled"]
+    groups = {"pictures=True", "pictures=False", "newnum_ignored"}
+    if not groups <= set(checks):
+        failed.append("판정 묶음 없음")
+    return not failed, failed, modeled
+
+
+def _sdd_model(root, real, name):
+    """sdd 모델 파일 검사 — output_docs·review_docs 아래 UTF-8 JSON, schema sdd-uml/1. → 모델 dict."""
+    if _top_dir(root, real) not in [_norm(d) for d in OUT_DIRS]:
+        raise Reject("%s: 설계 모델은 %s 아래 model.json 만 쓸 수 있다" % (name, ", ".join(OUT_DIRS)))
+    if os.path.splitext(real)[1].lower() != ".json":
+        raise Reject("%s: 설계 모델은 .json" % name)
+    if os.path.getsize(real) > MAX_REQ_BYTES:
+        raise Reject("%s: 모델이 너무 크다" % name)
+    try:
+        with open(real, "rb") as f:
+            model = json.loads(f.read().decode("utf-8-sig"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        raise Reject("%s: 모델을 UTF-8 JSON 으로 읽지 못했다" % name)
+    if not isinstance(model, dict) or model.get("schema") != "sdd-uml/1":
+        raise Reject('%s: sdd-uml 모델이 아니다(schema "sdd-uml/1")' % name)
+    return model
+
+
+def check_sdd(root, real, args):
+    """sdd 선행조건 → {spec, profile, model_dir}. 모델(path)은 output_docs·review_docs 아래 UTF-8 JSON(schema sdd-uml/1) — 그 폴더에
+    uml/·img/·보고가 생긴다. 명세 out(.md)은 output_docs·review_docs 아래, 없거나 sdd 가 만든 명세(첫 줄 표지)여야 한다(다시 그리기).
+    프로파일은 args.profile 또는 모델의 "profile"(없으면 도구 기본값). 워커에 SDD_UML_FONT·GRAPHVIZ_DOT 이 있으면 거절한다."""
+    model = _sdd_model(root, real, "path")
+    prof = args.get("profile", model.get("profile"))
+    if prof is not None and not (isinstance(prof, str) and PROFILE_RE.match(prof)):
+        raise Reject("profile: 영문 소문자·숫자·하이픈 이름(설치된 프로파일 id)이어야 한다")
+    bad = [k for k in SDD_ENV_BLOCK if os.environ.get(k)]
+    if bad:
+        raise Reject("워커 환경에 %s 가 있다 — 팀 고정 그림(맑은 고딕·jar 내장 dot)이 아니다. 변수를 지우고 워커를 다시 켠다"
+                     % ", ".join(bad))
+    mdir = os.path.dirname(real)
+    spec = None
+    if args.get("step", "all") == "merge":                   # 전체 실행 개념도(P-084) — 모델들은 같은 검사, 결과는 merge_out 폴더
+        if "models" not in args or "merge_out" not in args:
+            raise Reject("step merge: models(나머지 model.json 목록)와 merge_out(결과 폴더)이 필요하다")
+        extra = []
+        for x in args["models"]:
+            mp = resolve_inside(root, x)
+            if not os.path.isfile(mp):
+                raise Reject("models: 파일이 없다: %s" % x)
+            _sdd_model(root, mp, "models")
+            if mp == real or mp in extra:
+                raise Reject("models: 같은 모델이 두 번 있다: %s" % x)
+            extra.append(mp)
+        mo = resolve_inside(root, args["merge_out"])
+        if _top_dir(root, mo) not in [_norm(d) for d in OUT_DIRS]:
+            raise Reject("merge_out: %s 아래에만 쓸 수 있다" % ", ".join(OUT_DIRS))
+        if not os.path.isdir(os.path.dirname(mo)):
+            raise Reject("merge_out: 부모 폴더가 없다")
+        if os.path.lexists(mo) and (not os.path.isdir(mo) or (os.listdir(mo) and not os.path.isfile(
+                os.path.join(mo, "sdd_uml_merge_report.json")))):
+            raise Reject("merge_out: 이미 있는 폴더가 비어 있지 않고 merge 결과도 아니다 (덮어쓰지 않는다)")
+        if any(a in ("out", "relayout") for a in args):
+            raise Reject("step merge 에는 out·relayout 을 쓰지 않는다(결과는 merge_out)")
+        return {"spec": None, "profile": prof, "model_dir": mdir, "merge_models": extra, "merge_out": mo}
+    if args.get("step", "all") == "all":
+        out = args.get("out") or os.path.join(os.path.relpath(mdir, os.path.realpath(root)),
+                                              "%s_SDD45_spec.md" % os.path.basename(mdir))
+        spec = resolve_inside(root, out)
+        if os.path.splitext(spec)[1].lower() not in SPEC_EXT or not os.path.basename(spec).endswith("_spec.md"):
+            raise Reject("out: '<이름>_spec.md' 꼴이어야 한다(한/글 파일 = <이름>.hwpx)")
+        if _top_dir(root, spec) not in [_norm(d) for d in OUT_DIRS]:
+            raise Reject("out: %s 아래에만 쓸 수 있다" % ", ".join(OUT_DIRS))
+        if not os.path.isdir(os.path.dirname(spec)):
+            raise Reject("out: 폴더가 없다")
+        if os.path.lexists(spec):
+            try:
+                with open(spec, encoding="utf-8-sig") as f:
+                    first = f.readline()
+            except (OSError, UnicodeDecodeError):
+                first = ""
+            if not os.path.isfile(spec) or SDD_SPEC_MARK not in first:
+                raise Reject("out: 이미 있는 파일이 sdd 가 만든 명세가 아니다 (덮어쓰지 않는다)")
+    return {"spec": spec, "profile": prof, "model_dir": mdir}
+
+
+_LINK_TAGS = (0xA000000C, 0xA0000003)    # Windows reparse 태그: 심볼릭 링크·연결 지점(junction). 클라우드 자리 표시 등은 아님
+
+
+def _linked(p):
+    """심볼릭 링크·연결 지점(junction)이거나 하드 링크(이름이 둘 이상인 파일)면 참. 없는 자리는 거짓."""
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) in _LINK_TAGS:
+        return True
+    return stat.S_ISREG(st.st_mode) and st.st_nlink > 1
+
+
+def check_icd(root, real, args):
+    """icd 선행조건 → {img_dir, report, profile}. path(real)는 output_docs·review_docs 아래 ICD 그림 원본 폴더(이름 uml — 링크 없는
+    .puml 이 하나 이상). 그림은 옆 폴더 img/, 보고는 옆 파일 icd_render_report.json(없거나 그 도구가 만든 보고 — 다시 그리기).
+    워커에 SDD_UML_FONT·GRAPHVIZ_DOT 이 있으면 거절한다(sdd 와 같은 팀 고정 그림)."""
+    if _top_dir(root, real) not in [_norm(d) for d in OUT_DIRS]:
+        raise Reject("path: ICD 그림 원본은 %s 아래 uml 폴더만 쓸 수 있다" % ", ".join(OUT_DIRS))
+    if not os.path.isdir(real) or _norm(os.path.basename(real)) != "uml":
+        raise Reject("path: icd 는 그림 원본 폴더(이름 uml — 예 output_docs/ICD/<장비명>/uml) 경로다")
+    names = os.listdir(real)
+    if any(_linked(os.path.join(real, n)) for n in names):
+        raise Reject("path: uml 폴더에 링크(심볼릭·연결 지점·하드 링크)가 있다 — 실제 파일만 쓴다")
+    figs = [n for n in names if n.lower().endswith(".puml") and n.lower() != "icd_style.puml"
+            and os.path.isfile(os.path.join(real, n))]
+    if not figs:
+        raise Reject("path: uml 폴더에 그림 원본(.puml)이 없다")
+    if len(figs) > ICD_MAX_FIGS:
+        raise Reject("path: 그림 원본이 너무 많다(%d개 넘음) — 폴더를 나눈다" % ICD_MAX_FIGS)
+    prof = args.get("profile")
+    if prof is not None and not PROFILE_RE.match(prof):
+        raise Reject("profile: 영문 소문자·숫자·하이픈 이름(설치된 프로파일 id)이어야 한다")
+    bad = [k for k in SDD_ENV_BLOCK if os.environ.get(k)]
+    if bad:
+        raise Reject("워커 환경에 %s 가 있다 — 팀 고정 그림(맑은 고딕·jar 내장 dot)이 아니다. 변수를 지우고 워커를 다시 켠다"
+                     % ", ".join(bad))
+    parent = os.path.dirname(real)
+    img = os.path.join(parent, "img")
+    if os.path.lexists(img) and (_linked(img) or not os.path.isdir(img)):
+        raise Reject("img: 그림 폴더 자리(uml 옆 img)에 폴더가 아닌 것이 있다")
+    rep = os.path.join(parent, ICD_REPORT)
+    if os.path.lexists(rep):
+        try:
+            with open(rep, encoding="utf-8-sig") as f:
+                head = f.read(400)
+        except (OSError, UnicodeDecodeError):
+            head = ""
+        if _linked(rep) or not os.path.isfile(rep) or ICD_REPORT_MARK not in head:
+            raise Reject("보고: 이미 있는 %s 이 icd 도구 보고가 아니다 (덮어쓰지 않는다)" % ICD_REPORT)
+    return {"img_dir": img, "report": rep, "profile": prof}
 
 
 def check_out_dir(root, out_dir):
@@ -379,6 +686,11 @@ def validate_request(raw, name_id, root):
                 raise Reject("map 이 너무 크다")
         elif kind == "csv":
             _check_str(name, v, MAX_BODY_CHARS, body=True)
+        elif kind == "paths":
+            if not isinstance(v, list) or not v or len(v) > SDD_MERGE_MAX:
+                raise Reject("%s: 경로 1~%d개 목록이어야 한다" % (name, SDD_MERGE_MAX))
+            for x in v:
+                _check_str(name, x, 400)
         clean[name] = v
 
     plan = {"op": op, "id": rid, "args": clean, "backend": backend}
@@ -387,14 +699,36 @@ def validate_request(raw, name_id, root):
             raise Reject("purge 에는 path 가 없다")
         return req, plan
     src = resolve_inside(root, req.get("path"))
-    if os.path.splitext(src)[1].lower() not in (HWPX_EXT if backend == "hwpx" else OFFICE_EXT):
-        raise Reject("path: 허용되지 않은 확장자")
+    if op == "icd":                                          # path = 그림 원본 폴더(파일이 아니다) — 확장자·보호 서명을 보지 않는다
+        plan["src"] = src
+        plan.update(check_icd(root, src, clean))
+        plan["protection_required"] = False
+        if os.path.isfile(os.path.join(SKILLS_DIR, *ICD_SCRIPT)) and not os.path.isfile(os.path.join(SKILLS_DIR, *SDD_SCRIPT)):
+            raise Reject("icd: 같은 skills 폴더에 sdd-uml 스킬(그리기 엔진·jar)이 없다 — sdd-uml 을 함께 설치한다")
+        plan["script"] = check_tool(root, ICD_SCRIPT, "icd")
+        return req, plan
+    exts = SPEC_EXT if op == "write" else {".json"} if op == "sdd" else (HWPX_EXT if backend == "hwpx" else OFFICE_EXT)
+    if os.path.splitext(src)[1].lower() not in exts:
+        raise Reject("path: 허용되지 않은 확장자" + (" — write 는 내용 명세 .md" if op == "write" else
+                                                     " — sdd 는 설계 모델 model.json" if op == "sdd" else ""))
     if _top_dir(root, src) in [_norm(d) for d in BLOCKED_SRC_DIRS]:
         raise Reject("path: 이 위치의 파일은 입력으로 쓸 수 없다")
     if not os.path.isfile(src):
         raise Reject("path: 파일이 없다")
     plan["src"] = src
     plan["protection_required"] = op == "protect" or clean.get("protection") == "required" or drm_signature(src) is True
+    if op == "sdd":
+        plan.update(check_sdd(root, src, clean))
+        plan["protection_required"] = False
+        plan["script"] = check_tool(root, SDD_SCRIPT, "sdd")
+        return req, plan
+    if op == "write":
+        w = check_write(root, src)
+        plan["out"], plan["spec_text"] = w["out"], w["spec_text"]
+        plan["protection_required"] = plan["protection_required"] or w["protection_required"]
+        plan["script"] = check_tool(root, WRITE_SCRIPT, "write")
+        plan["fake"] = check_tool(root, FAKE_SCRIPT, "write")
+        return req, plan
     if backend == "hwpx":
         if op in ("fill", "replace", "insert"):
             plan["out"] = _resolve_out(root, clean.get("out"), src, HWPX_OUT_EXT, ".hwpx")
@@ -416,6 +750,15 @@ def validate_request(raw, name_id, root):
             check_search_precondition(root, clean["search_id"], clean["map"], src)
     elif op in ("protect", "replace", "fill"):
         plan["out"] = _resolve_out(root, clean.get("out"), src)
+    elif op == "render":
+        if "pages" in clean and not PAGES_RE.match(clean["pages"]):
+            raise Reject("pages: 쉼표로 구분한 번호·범위(1,3-5 — 빈칸 없이)여야 한다")
+        if "out_dir" in clean:
+            plan["out_dir"] = check_out_dir(root, clean["out_dir"])
+        else:
+            plan["out_dir"] = os.path.join(_qdir(root), "%s_render" % rid)
+            if os.path.lexists(plan["out_dir"]):
+                raise Reject("out_dir: quarantine 의 이 요청 폴더가 이미 있다")
     return req, plan
 
 
@@ -431,16 +774,51 @@ def _build_hwpx(plan, root, python, scripts):
     q = _qdir(root)
     work = os.path.join(root, "bridge", "work")
     outbox = os.path.join(root, "bridge", "outbox")
+    project = ["--project-root=" + os.path.realpath(root)]
     if op == "figpack":                                      # 보고(캡션 글이 들어 있다)는 quarantine 으로
         rep = os.path.join(q, "%s_pack_report.md" % rid)
         cmd = [python, plan["script"], plan["src"], "--out-dir=" + plan["out_dir"], "--report=" + rep,
-               "--timeout=%d" % HWPX_COM_TIMEOUT, "--protection=" + policy] + (["--only=" + a["only"]] if "only" in a else [])
+               "--timeout=%d" % HWPX_COM_TIMEOUT, "--protection=" + policy] + project + (["--only=" + a["only"]] if "only" in a else [])
         return {"cmd": cmd, "pre": [], "cleanup": [], "outputs": [rep], "outputs_dirs": [plan["out_dir"]]}
+    if op == "sdd":                                          # SDD 4·5장 그림·검사·명세 — 결과(그림·명세·보고)는 모델 폴더(설계 내용, 문서 글자 아님)
+        prof = ["--profile=" + plan["profile"]] if plan.get("profile") else []
+        if a.get("step", "all") == "doctor":
+            return {"cmd": [python, plan["script"], "doctor", plan["src"]] + prof + project, "pre": [], "cleanup": [], "outputs": [],
+                    "outputs_dirs": [], "timeout": SDD_TIMEOUT_SEC}
+        if a.get("step") == "merge":
+            mo = plan["merge_out"]
+            return {"cmd": [python, plan["script"], "merge", plan["src"]] + plan["merge_models"] + ["--out=" + mo] + prof + project,
+                    "pre": [], "cleanup": [], "timeout": SDD_TIMEOUT_SEC,
+                    "outputs": [os.path.join(mo, "sdd_uml_merge_report.json"), os.path.join(mo, "uml", "EXEC_ALL.puml")],
+                    "outputs_dirs": [os.path.join(mo, "img")]}
+        cmd = [python, plan["script"], "all", plan["src"], "--out=" + plan["spec"], "--strict-text"] + prof + project \
+            + (["--relayout"] if a.get("relayout") else [])
+        md = plan["model_dir"]
+        return {"cmd": cmd, "pre": [], "cleanup": [], "timeout": SDD_TIMEOUT_SEC,
+                "outputs": [plan["spec"], os.path.join(md, "sdd_uml_report.json"), os.path.join(md, "uml", "layout.json")],
+                "outputs_dirs": [os.path.join(md, "img")]}
+    if op == "icd":                                          # ICD 그림·검사 — 결과(그림·보고)는 uml 폴더 옆(설계 내용, 문서 글자 아님)
+        cmd = [python, plan["script"], plan["src"], "--out=" + plan["img_dir"], "--report=" + plan["report"], "--summary"] \
+            + (["--templates"] if a.get("templates") else []) + (["--profile=" + plan["profile"]] if plan.get("profile") else []) \
+            + project
+        return {"cmd": cmd, "pre": [], "cleanup": [], "timeout": ICD_TIMEOUT_SEC,
+                "outputs": [plan["report"], os.path.join(plan["src"], "icd_style.puml")], "outputs_dirs": [plan["img_dir"]]}
+    if op == "write":                                        # 가짜 쓰기 게이트 → 실제 쓰기. 보고·결과 md(문서 글자)는 끝나면 quarantine 으로
+        spec = os.path.join(work, "%s_spec.md" % rid)       # 검사한 글 그대로를 넘긴다(검사 뒤 명세가 바뀌어도 — D1-06)
+        fake = os.path.join(q, "%s_fake.json" % rid)
+        cmd = [python, plan["script"], spec, "--timeout=%d" % WRITE_COM_TIMEOUT, "--protection=" + policy] + project \
+            + (["--no-pictures"] if a.get("no_pictures") else [])
+        rep = _write_report(plan["out"], a.get("no_pictures"))
+        return {"cmd": cmd, "pre": [(spec, plan["spec_text"])], "cleanup": [spec], "outputs": [fake, plan["out"]],
+                "outputs_dirs": [], "timeout": WRITE_TIMEOUT_SEC,
+                "gate": {"cmd": [python, plan["fake"], spec, fake, "--dummy"] + project, "result": fake, "timeout": FAKE_TIMEOUT_SEC},
+                "move": [(rep, os.path.join(q, "%s_write_report.md" % rid)),
+                         (_write_md(plan["out"]), os.path.join(q, "%s_write.md" % rid))]}
     if op == "insert":                                       # 보고(넣은 글자가 들어 있다)는 quarantine 으로
         rep = os.path.join(q, "%s_insert_report.md" % rid)
         spec = os.path.join(work, "%s_spec.md" % rid)       # 검사한 글 그대로를 넘긴다(검사 뒤 명세가 바뀌어도 — D1-06)
         cmd = [python, plan["script"], plan["src"], "--spec=" + spec, "--before=" + a["before"],
-               "--out=" + plan["out"], "--report=" + rep, "--timeout=%d" % HWPX_COM_TIMEOUT, "--protection=" + policy]
+               "--out=" + plan["out"], "--report=" + rep, "--timeout=%d" % HWPX_COM_TIMEOUT, "--protection=" + policy] + project
         return {"cmd": cmd, "pre": [(spec, plan["spec_text"])], "cleanup": [spec], "outputs": [rep, plan["out"]],
                 "outputs_dirs": []}
     cmd = [python, scripts["hwpx"], op, plan["src"], "--timeout=%d" % HWPX_COM_TIMEOUT]
@@ -502,6 +880,15 @@ def build_command(plan, root, python, scripts):
             dump = os.path.join(q, "%s_dump.md" % rid)
             cmd.append("--dump=" + dump)
             outputs.append(dump)
+    elif op == "render":                                     # 평문 그림(문서 글자 없음 — 목록은 번호·파일·크기·해시)
+        log = os.path.join(outbox, "%s.log.md" % rid)       # 원본 경로·건수·파일 이름만
+        cmd += [scripts["render"], plan["src"], "--out-dir=" + plan["out_dir"], "--log=" + log]
+        if "pages" in a:
+            cmd.append("--pages=" + a["pages"])
+        if "width" in a:
+            cmd.append("--width=%d" % a["width"])
+        outputs.append(log)
+        return {"cmd": cmd, "pre": pre, "cleanup": cleanup, "outputs": outputs, "outputs_dirs": [plan["out_dir"]]}
     elif op in ("protect", "replace", "fill"):
         log = os.path.join(outbox, "%s.log.md" % rid)
         cmd += [scripts["write"], plan["src"], "--mode=" + op, "--out=" + plan["out"], "--log=" + log]
@@ -524,6 +911,29 @@ def build_command(plan, root, python, scripts):
             if a.get("no_header"):
                 cmd.append("--no-header")
     return {"cmd": cmd, "pre": pre, "cleanup": cleanup, "outputs": outputs}
+
+
+def project_root(explicit=None):
+    """클라이언트/워커의 작업 프로젝트. 공용 스킬 설치 경로와 독립적이다."""
+    selected = explicit if explicit is not None else os.environ.get("AI_PROJECT_ROOT")
+    if selected:
+        root = Path(selected).expanduser().resolve()
+        if not root.is_dir():
+            raise ValueError("작업 프로젝트 폴더가 없다: %s" % root)
+        return str(root)
+    cwd = Path.cwd().resolve()
+    folders = []
+    for folder in [cwd, *cwd.parents]:
+        if folder != cwd and (folder / "ai_skills" / "skills" / "pipelines.json").is_file():
+            break
+        folders.append(folder)
+    for folder in folders:
+        if (folder / ".git").exists():
+            return str(folder)
+    for folder in folders:
+        if any((folder / mark).exists() for mark in ("PROJECT_RULES.md", "AGENTS.md", "CLAUDE.md", "bridge")):
+            return str(folder)
+    return str(cwd)
 
 
 def default_runner(cmd, timeout):
@@ -573,10 +983,10 @@ def safe_tail(text):
     return "\n".join(keep[-12:])
 
 
-def tree_sha(d):
-    """백엔드 스크립트 폴더(*.py)의 지문 — 배포 사본이 실측 때와 달라졌는지 감사 기록으로 본다."""
+def tree_sha(d, ext=".py"):
+    """백엔드 스크립트 폴더(*.py)의 지문 — 배포 사본이 실측 때와 달라졌는지 감사 기록으로 본다(icd 는 그림 원본 *.puml)."""
     try:
-        names = sorted(n for n in os.listdir(d) if n.endswith(".py"))
+        names = sorted(n for n in os.listdir(d) if n.endswith(ext))
     except OSError:
         return None
     h = hashlib.sha256()
@@ -588,6 +998,9 @@ def tree_sha(d):
 
 
 def safe_tail_hwpx(text, op=None):
+    if op in ("sdd", "icd"):                                 # 도구 요약(규칙 위반·겹침·글자 크기·작성 필요 수) — 설계 이름만, 문서 글자 없음
+        keep = [ln.rstrip()[:300] for ln in text.splitlines() if ln.strip()]
+        return "\n".join(keep[-(60 if op == "icd" else 40):])
     if op in TOOL_OPS:
         keep = [ln.strip()[:300] if ln.strip().startswith(STATUS_PREFIX_INSERT) else "FAIL — 사유는 quarantine 의 보고"
                 for ln in text.splitlines() if ln.strip().startswith(STATUS_PREFIX_INSERT + ("FAIL",))]
@@ -678,27 +1091,48 @@ def handle_request(root, raw, name_id, python, scripts, runner=default_runner, c
         hwpx = plan.get("backend") == "hwpx"
         res["protection_required"] = plan.get("protection_required", False)
         if hwpx:
-            res["src_sha256"] = sha256_of(plan["src"])            # replace 선행조건·변경 감지용
+            if plan["op"] == "icd":                              # path 가 폴더 — 그림 원본(*.puml) 묶음 지문
+                res["uml_sha"] = tree_sha(plan["src"], ".puml")
+            else:
+                res["src_sha256"] = sha256_of(plan["src"])        # replace 선행조건·변경 감지용
             res["backend_sha256"] = tree_sha(os.path.dirname(plan["script"] if plan["op"] in TOOL_OPS else scripts["hwpx"]))
-            if plan["op"] == "insert":
+            if plan["op"] in ("insert", "write"):
                 res["spec_sha256"] = hashlib.sha256(plan["spec_text"].encode("utf-8")).hexdigest()
         built = build_command(plan, root, python, scripts)
         for p, text in built["pre"]:
             with open(p, "w", encoding="utf-8", newline="") as f:
                 f.write(text)
+        started = time.time()
         try:
-            rc, out = runner(built["cmd"], HWPX_TIMEOUT_SEC if hwpx else TIMEOUT_SEC)
+            gate = built.get("gate")
+            if gate:                                             # 실제 쓰기 앞 가짜 한/글 쓰기 — 판정이 하나라도 거짓이면 한/글을 띄우지 않는다
+                grc, _ = runner(gate["cmd"], gate["timeout"])
+                ok, failed, modeled = gate_verdict(gate["result"])
+                res["gate"] = {"exit_code": grc, "ok": ok, "failed": failed[:20], "template_modeled": modeled}
+                if not ok:
+                    res["exit_code"] = grc
+                    res["outputs"] = [{"path": _rel(root, gate["result"]), "bytes": os.path.getsize(gate["result"]),
+                                       "sha256": sha256_of(gate["result"])}] if os.path.isfile(gate["result"]) else []
+                    res["notes"] = ["가짜 쓰기 판정 실패 — 한/글을 띄우지 않았다. 판정은 quarantine 의 %s"
+                                    % os.path.basename(gate["result"])]
+                    res["status"] = "error"
+                    return res
+            rc, out = runner(built["cmd"], built.get("timeout") or (HWPX_TIMEOUT_SEC if hwpx else TIMEOUT_SEC))
         finally:
             for p in built["cleanup"]:
                 if os.path.exists(p):
                     os.remove(p)
+        for src_, dst in built.get("move", []):                  # 작성기가 출력 옆에 쓴 보고·결과 md(문서 글자) → quarantine
+            if os.path.isfile(src_) and os.path.getmtime(src_) >= started - 2:
+                os.replace(src_, dst)
+                built["outputs"].append(dst)
         res["exit_code"] = rc
         res["stdout_tail"] = safe_tail_hwpx(out, plan["op"]) if hwpx else safe_tail(out)
         moved = False
         if hwpx:
-            res["exit_meaning"] = HWPX_EXIT.get(
+            res["exit_meaning"] = {"sdd": SDD_EXIT, "icd": ICD_EXIT}.get(plan["op"], HWPX_EXIT).get(
                 rc, "브리지 시간 초과 — 한/글(Hwp.exe)이 남았는지 확인한다" if rc == -9 else "알 수 없는 종료코드")
-            if plan["op"] in ("fill", "replace", "insert") and os.path.isfile(plan["out"]):
+            if plan["op"] in ("fill", "replace", "insert", "write") and os.path.isfile(plan["out"]):
                 res["drm_signature"] = drm_signature(plan["out"])
                 if plan["protection_required"] and res["drm_signature"] is not True:
                     moved = os.path.join(_qdir(root), "%s_plaintext_out.hwpx" % name_id)
@@ -742,7 +1176,7 @@ def handle_request(root, raw, name_id, python, scripts, runner=default_runner, c
                             "quarantine 으로 옮겼다 (24시간 뒤 자동 삭제)"]
             res["status"] = "error"
             return res
-        if hwpx and plan["op"] in ("fill", "replace", "insert") and rc == 0 and not os.path.isfile(plan["out"]):
+        if hwpx and plan["op"] in ("fill", "replace", "insert", "write") and rc == 0 and not os.path.isfile(plan["out"]):
             res["notes"] = ["스크립트는 성공했으나 저장본이 없다"]
             res["status"] = "error"
             return res
@@ -752,6 +1186,11 @@ def handle_request(root, raw, name_id, python, scripts, runner=default_runner, c
                 res["notes"] = ["스크립트는 성공했으나 서명이 보호본이 아니다 — 평문 사본일 수 있다"]
                 res["status"] = "error"
                 return res
+        if plan["op"] == "render":
+            res["plaintext_outputs"] = True
+            res["notes"] = ["평문 그림이다 — %s. 분석이 끝나면 purge(quarantine) 또는 현재 프로젝트의 취급 범위대로 정리한다"
+                            % ("quarantine 의 %s_render/ (24시간 뒤 자동 삭제)" % name_id
+                               if _norm(plan["out_dir"]).startswith(_norm(_qdir(root))) else "지정한 out_dir")]
         res["status"] = "ok" if rc == 0 else "error"
     except Reject as e:
         res["status"] = "rejected"

@@ -38,9 +38,12 @@ from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
-sys.path.insert(0, str(HERE.parent / "backends" / "hwp" / "scripts"))
-sys.path.insert(0, str(ROOT / "tools" / "hwpx-drm" / "scripts"))
+sys.path.insert(0, str(HERE))
+from _paths import project_root  # noqa: E402
+ROOT = project_root(HERE)
+# 한/글 backend: 스킬 안 backends/hwp 가 있으면 그것만(프로젝트 tools/ 의 옛 사본이 가리지 않게), 없으면 tools/hwpx-drm
+_BACKEND = HERE.parent / "backends" / "hwp" / "scripts"
+sys.path.insert(0, str(_BACKEND if _BACKEND.is_dir() else ROOT / "tools" / "hwpx-drm" / "scripts"))
 import hwpml_parse as hp        # noqa: E402
 import template_profiles as profiles
 
@@ -430,6 +433,37 @@ def default_table_width(x, section):
     gut = hp._int(pm.get("Gutter")) if pd.get("GutterType") in (None, "LeftOnly", "LeftRight") else 0
     v = w - hp._int(pm.get("Left")) - hp._int(pm.get("Right")) - gut - 567
     return v if 0 < v < w else None
+
+
+def default_body_height(x, section):
+    """HWPML(템플릿) 구역 section 의 쪽 설정 → 본문 높이(HWPUNIT) = 용지 높이 - 위·아래 여백 - 머리말 - 꼬리말
+    (공통 템플릿 84188 - 7087 - 4252 - 2835 - 2835 = 237mm, P-066 P0 실측). 못 읽으면 None."""
+    try:
+        root, _, _ = load(x)
+    except Exception:
+        return None
+    body = root.find("BODY")
+    secs = body.findall("SECTION") if body is not None else []
+    if not 0 <= section < len(secs):
+        return None
+    pd = secs[section].find(".//SECDEF/PAGEDEF")
+    pm = pd.find("PAGEMARGIN") if pd is not None else None
+    if pm is None:
+        return None
+    w, h = hp._int(pd.get("Width")), hp._int(pd.get("Height"))
+    if pd.get("Landscape") not in (None, "0"):
+        h = w
+    v = h - sum(hp._int(pm.get(k)) for k in ("Top", "Bottom", "Header", "Footer"))
+    return v if 0 < v < h else None
+
+
+LINE_SPACING = 1.6                  # 표 높이 어림의 줄 간격(공통 템플릿 본문 160%·표 칸 150% — 큰 쪽으로)
+
+
+def table_height_hu(row_lines, row_heights, inside_tb):
+    """표 높이 어림(HWPUNIT) — 줄마다 (칸 줄 수 × 그 줄 가장 큰 글자 크기 × LINE_SPACING) + 칸 안 위·아래 여백.
+    row_lines = fit_table 의 row_lines(보수 어림), row_heights = 줄마다 글자 크기(HWPUNIT, 1000 = 10pt), inside_tb = 위+아래."""
+    return int(sum(n * h * LINE_SPACING + inside_tb for n, h in zip(row_lines, row_heights)))
 
 
 def _key(t):
@@ -1032,6 +1066,7 @@ def fit_table(rows, cell_styles, metrics, avail, inside_lr=DEFAULT_INSIDE_LR, me
     if capped:
         out["maxmin"] = list(widths)
         out["widths"], out["lines"] = refine_lines(cells, widths, maxw, floor, sum(widths))
+    out["row_lines"] = [max(lines_at(cl, w) for cl, w in zip(row, out["widths"])) for row in cells]   # 보수 어림(P-074)
     return out
 
 
@@ -1133,6 +1168,11 @@ def _norm_line(s):
     return NO_FILL if s == NO_FILL else " ".join(s.split()[:2])
 
 
+# 쓴 뒤 대조할 표 쪽 나눔·배치 HWPML 값 — P-068 T3·T4 실측(작성기 TABLE_FLOAT 를 넣은 표의 TABLE·SHAPEOBJECT·POSITION)
+FLOAT_HWPML = {"PageBreak": "Cell", "RepeatHeader": "true", "TextWrap": "TopAndBottom", "TreatAsChar": "false",
+               "HorzRelTo": "Para", "HorzAlign": "Center", "VertRelTo": "Para", "FlowWithText": "true"}
+
+
 def check_tables(x, written):
     """written: [(표 ID, 계획(plan_table · 작성기 fit_plan + "col_hu": [칸 너비] | None, "center": bool, "done": {종류: 결과},
     "label": '표 k'))]
@@ -1156,13 +1196,22 @@ def check_tables(x, written):
             out.append({"table": name, "at": "표", "what": "표 없음", "want": None, "got": None})
             continue
         tbl, t = by[tid]
+        if see("float") and plan.get("float"):                 # 쪽 나눔·배치(layout.table_float, P-068 T3·T4 실측 값)
+            so = tbl.find("SHAPEOBJECT")
+            pos = so.find("POSITION") if so is not None else None
+            got = {"PageBreak": tbl.get("PageBreak"), "RepeatHeader": tbl.get("RepeatHeader"),
+                   "TextWrap": so.get("TextWrap") if so is not None else None}
+            got.update({k: (pos.get(k) if pos is not None else None) for k in FLOAT_HWPML if k not in got})
+            for k, v in FLOAT_HWPML.items():
+                if got.get(k) != v:
+                    out.append({"table": name, "at": "표", "what": "쪽 나눔·배치 " + k, "want": v, "got": got.get(k)})
         if see("center") and plan.get("center"):
             p = up.get(up.get(tbl))
             got = para_align.get(p.get("ParaShape")) if p is not None else None
             if got != "Center":
                 out.append({"table": name, "at": "표", "what": "가운데 정렬", "want": "Center", "got": got})
-            pos = tbl.find("SHAPEOBJECT/POSITION")              # 글자처럼 취급해야 문단 정렬을 따른다
-            if pos is not None and pos.get("TreatAsChar") not in (None, "true"):
+            pos = tbl.find("SHAPEOBJECT/POSITION")              # 글자처럼 취급해야 문단 정렬을 따른다(배치 표는 위에서 봄)
+            if not plan.get("float") and pos is not None and pos.get("TreatAsChar") not in (None, "true"):
                 out.append({"table": name, "at": "표", "what": "글자처럼 취급", "want": "true", "got": pos.get("TreatAsChar")})
             if plan.get("anchor_reset") and p is not None:         # 표 문단 여백을 0 으로 했으면(가운데가 치우치지 않게)
                 mg = margins.get(p.get("ParaShape")) or {}
@@ -1170,6 +1219,20 @@ def check_tables(x, written):
                 if left:
                     out.append({"table": name, "at": "표", "what": "표 문단 여백", "want": 0,
                                 "got": {k: mg.get(k) for k in left}})
+        cells = {(hp._int(c.get("RowAddr")), hp._int(c.get("ColAddr"))): c for c in tbl.iter("CELL")}
+        spans = {k: hp._int(c.get("RowSpan"), 1) or 1 for k, c in cells.items()}
+        cspans = {k: hp._int(c.get("ColSpan"), 1) or 1 for k, c in cells.items()}
+        for r0, c0, n in plan.get("merges") or []:              # 세로 병합(명세 '^^' — P-074)
+            if spans.get((r0, c0)) != n:
+                out.append({"table": name, "at": [r0, c0], "what": "세로 병합", "want": n, "got": spans.get((r0, c0))})
+            elif (r0, c0) in cells:                             # 합친 칸 글자 가운데(P-078 M2b) — 서식이라 경고
+                p0 = cells[(r0, c0)].find("PARALIST/P")
+                got = para_align.get(p0.get("ParaShape")) if p0 is not None else None
+                if got != "Center":
+                    out.append({"table": name, "at": [r0, c0], "what": "병합 칸 가운데", "want": "Center", "got": got})
+        for r0, c0, n in plan.get("hmerges") or []:             # 제목 줄 가로 병합(명세 '<<' — P-078)
+            if cspans.get((r0, c0)) != n:
+                out.append({"table": name, "at": [r0, c0], "what": "가로 병합", "want": n, "got": cspans.get((r0, c0))})
         im = tbl.find("INSIDEMARGIN")
         if see("margin") and plan.get("inside_margin") and im is not None:
             got = [hp._int(im.get(k)) for k in ("Left", "Right", "Top", "Bottom")]
@@ -1181,6 +1244,14 @@ def check_tables(x, written):
                 if r >= len(plan["cells"]) or c >= len(plan["cells"][0]):
                     continue
                 want = plan["cells"][r][c]
+                span = hp._int(cell.get("RowSpan"), 1) or 1
+                if span > 1 and r + span - 1 < len(plan["cells"]):   # 세로 병합 칸 — 아래 변은 묶음 마지막 칸 계획(P-074)
+                    last = plan["cells"][r + span - 1][c]
+                    want = dict(want, **({"B": last["B"]} if last.get("B") else {}))
+                cspan = hp._int(cell.get("ColSpan"), 1) or 1
+                if cspan > 1 and c + cspan - 1 < len(plan["cells"][0]):   # 가로 병합 칸 — 오른쪽 변은 마지막 칸 계획(P-078)
+                    last = plan["cells"][r][c + cspan - 1]
+                    want = dict(want, **({"R": last["R"]} if last.get("R") else {}))
                 got = bfs.get(cell.get("BorderFill")) or {}
                 if see("border"):
                     for k in ("L", "R", "T", "B"):
@@ -1199,9 +1270,9 @@ def check_tables(x, written):
                     out.append({"table": name, "at": [r, c], "what": "스타일", "want": want["style"], "got": sname})
                 col_hu = plan.get("col_hu")
                 if see("width") and col_hu and cell.get("Width") is not None and c < len(col_hu):
-                    w = hp._int(cell.get("Width"))
-                    if abs(w - col_hu[c]) > max(30, col_hu[c] * WIDTH_TOL):
-                        out.append({"table": name, "at": [r, c], "what": "너비", "want": col_hu[c], "got": w})
+                    w, cw = hp._int(cell.get("Width")), sum(col_hu[c:c + cspan])   # 가로 병합 칸 = 칸 너비 합(P-078)
+                    if abs(w - cw) > max(30, cw * WIDTH_TOL):
+                        out.append({"table": name, "at": [r, c], "what": "너비", "want": cw, "got": w})
     return out
 
 

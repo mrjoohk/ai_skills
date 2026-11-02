@@ -48,3 +48,17 @@
 **Expected output:**
 - List of linked UFs per IF
 - List of unlinked IFs + UF addition proposals
+
+---
+
+## Test Prompt 5: Optional View Policy
+```
+"Validate rd/uf.md. This project has not selected per-IF views. Do not fail
+ merely because rd/uf_split/ is absent. If views already exist, verify their
+ complete set, source/view hashes, UF IDs, parent IFs, ownership and contracts."
+```
+
+**Expected output:**
+- Absent optional directory: view check SKIP, with canonical gates still reported
+- Existing stale/modified/missing view or manifest: Gate 3 FAIL, no files changed
+- Explicit project requirement for views plus absent directory: Gate 3 FAIL

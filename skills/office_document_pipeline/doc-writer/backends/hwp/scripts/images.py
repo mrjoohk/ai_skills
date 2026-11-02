@@ -20,18 +20,38 @@ MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "g
 
 
 def kind_of(b):
-    """그림 바이트 → 형식 이름(머리 바이트로) 또는 None. EMF 는 40번째 바이트의 ' EMF'."""
+    """그림 바이트 → 형식 이름(머리 바이트로) 또는 None. EMF 는 40번째 바이트의 ' EMF', 배치 머리 없는 WMF 는 종류(1·2)·머리
+    길이 9·판(0x0100·0x0300), WebP 는 RIFF 뒤 'WEBP', SVG 는 앞 글자(P-078 — 그림 1 '형식을 알 수 없다' 진단)."""
     for m, k in MAGIC:
         if b.startswith(m):
             return k
     if len(b) > 44 and b[40:44] == b" EMF":
         return "emf"
+    if len(b) >= 18 and b[0:2] in (b"\x01\x00", b"\x02\x00") and b[2:4] == b"\x09\x00" and b[4:6] in (b"\x00\x01", b"\x00\x03"):
+        return "wmf"
+    if b.startswith(b"RIFF") and b[8:12] == b"WEBP":
+        return "webp"
+    head = b[:512].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if head.startswith(b"<svg") or (head.startswith(b"<?xml") and b"<svg" in b[:4096].lower()):
+        return "svg"
+    return None
+
+
+NOT_PICTURE = ((b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "OLE 복합 파일(개체 — 그림 파일이 아니다)"),
+               (b"PK\x03\x04", "ZIP 꾸러미(개체 — 그림 파일이 아니다)"))
+
+
+def what_is(b):
+    """그림이 아닌 알려진 머리 → 설명 또는 None."""
+    for m, why in NOT_PICTURE:
+        if b.startswith(m):
+            return why
     return None
 
 
 def decode(payload):
     """BINDATA 내용 → (바이트, 형식, 방법) — Base64 를 풀고, 그림 머리가 아니면 deflate(원시·zlib)로 풀어 본다. 못 풀면
-    (None, None, 이유)."""
+    (None, None, 이유) — 이유에 원 머리와 풀린 머리(풀렸으면)·알려진 개체 꼴을 남긴다(P-078 진단)."""
     try:
         raw = base64.b64decode(re.sub(r"\s+", "", payload), validate=False)
     except (ValueError, TypeError) as e:
@@ -39,6 +59,7 @@ def decode(payload):
     k = kind_of(raw)
     if k:
         return raw, k, "raw"
+    seen = []
     for wbits, how in ((-15, "deflate"), (15, "zlib")):
         try:
             b = zlib.decompress(raw, wbits)
@@ -47,7 +68,12 @@ def decode(payload):
         k = kind_of(b)
         if k:
             return b, k, how
-    return None, None, "그림 형식을 알 수 없다(머리 %s)" % raw[:8].hex()
+        seen.append((how, b))
+    why = "그림 형식을 알 수 없다(머리 %s" % raw[:8].hex()
+    for how, b in seen[:1]:
+        why += ", %s 로 푼 머리 %s · %d 바이트" % (how, b[:16].hex(), len(b))
+    known = what_is(seen[0][1] if seen else raw)
+    return None, None, why + ")" + (" — " + known if known else "")
 
 
 def bindata(x):
@@ -109,7 +135,7 @@ def extract(x_raw, x_clean):
         else:
             blob, kind, how = decode(data[bi["BinData"]][1])
             if blob is None:
-                rec["skip"] = how
+                rec["skip"] = how + (" · 선언 형식 %s" % bi.get("Format") if bi.get("Format") else "")
             else:
                 rec.update({"format": kind, "how": how, "bytes": len(blob), "sha256": hashlib.sha256(blob).hexdigest(),
                             "declared": bi.get("Format"), "file": "fig%02d.%s" % (pic["k"], kind)})
