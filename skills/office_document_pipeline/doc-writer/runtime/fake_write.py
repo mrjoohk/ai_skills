@@ -110,8 +110,12 @@ def want_newnums(blocks, pics, float_tables=False):
     """명세 블록 → 작성기가 넣어야 할 새 번호 [[개체 태그, [[종류, 번호]]]] — 작성기 plan 과 따로 같은 규칙을 센다: 첫 그림(그림
     넣기일 때) 그림 1 · 첫 캡션 표 표 1 · 캡션 없는 표 뒤 첫 캡션 표 그 명세 번호. float_tables(layout.table_float): 배치 표에는
     표 새 번호를 넣지 않는다(drmHWP P-071 실측 F-322 — 표 뒤에 놓여 다음 표 번호를 되돌림)."""
-    out, nt, after_plain, fig = [], 0, True, False
+    out, nt, after_plain, fig, nf, after_cpic = [], 0, True, False, 0, False
     for b in blocks[1:]:
+        if b["kind"] == "table" and pics and any(wd.cell_pic(ln) for row in b["rows"] for c in row for ln in c.split("\n")):
+            after_cpic = True                  # 칸 그림이 든 표 뒤 첫 그림 — 그 명세 번호(P-114)
+        if b["kind"] == "figure":
+            nf += 1
         if b["kind"] == "table" and float_tables:
             continue
         if b["kind"] == "table" and b["caption"]:
@@ -121,9 +125,11 @@ def want_newnums(blocks, pics, float_tables=False):
             after_plain = False
         elif b["kind"] == "table":
             after_plain = True
-        elif b["kind"] == "figure" and pics and not fig:
-            fig = True
-            out.append(["PICTURE", [["Figure", "1"]]])
+        elif b["kind"] == "figure" and pics and (not fig or after_cpic):
+            fig, after_cpic = True, False
+            out.append(["PICTURE", [["Figure", str(nf)]]])
+        elif b["kind"] == "figure":
+            after_cpic = False
     return out
 
 
@@ -142,6 +148,8 @@ def run(spec_path, dummy=False, sum_negative=False):
     spec = Path(spec_path).read_text(encoding="utf-8-sig")
     meta, blocks = wd.parse_spec(spec)
     figs = [b for b in blocks if b["kind"] == "figure"]
+    cfigs = [{"source": pic[0]} for b in blocks if b["kind"] == "table" for row in b["rows"] for c in row
+             for ln in c.split("\n") for pic in [wd.cell_pic(ln)] if pic]          # 칸 그림(P-114) — 흉내 파일만(판정 셈 밖)
     profile = wd.profiles.load_profile(meta.get("profile"), ROOT)
     template_source = ROOT / PureWindowsPath(meta["template"]).as_posix()
     auto = None if meta.get("profile") or wd.outside(meta["template"]) else profile_for_template(template_source)
@@ -162,7 +170,7 @@ def run(spec_path, dummy=False, sum_negative=False):
     old_root = wd.ROOT
     try:
         paths = [meta["template"], meta["out"]] + ([meta["table_style"]] if meta.get("table_style") else []) \
-            + [b["source"] for b in figs if b["source"]]
+            + [b["source"] for b in figs + cfigs if b["source"]]
         for p_ in paths:                       # 먼저 모두 본다 — 하나라도 밖이면 아무것도 쓰지 않는다
             inside(tmp, p_)
         tpl = inside(tmp, meta["template"])
@@ -173,7 +181,7 @@ def run(spec_path, dummy=False, sum_negative=False):
             q.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / meta["table_style"], q)
         dummies = []
-        for b in figs:                         # 저장소에 있는 그림만 흉내 파일로(--dummy 면 .png 출처 모두) — 없는 출처는 자리 표시
+        for b in figs + cfigs:                 # 저장소에 있는 그림만 흉내 파일로(--dummy 면 .png 출처 모두) — 없는 출처는 자리 표시
             if b["source"] and ((ROOT / b["source"]).is_file() or (dummy and b["source"].lower().endswith(".png"))):
                 q = inside(tmp, b["source"])
                 q.parent.mkdir(parents=True, exist_ok=True)

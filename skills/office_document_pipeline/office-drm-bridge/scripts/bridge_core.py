@@ -66,6 +66,7 @@ WRITE_COM_TIMEOUT = 1800                 # write_doc --timeout (한/글 호출 �
 FAKE_TIMEOUT_SEC = 1800                  # write 앞 가짜 쓰기 게이트(세 갈래 흉내 — 긴 명세는 수 분~십수 분)
 FAKE_MARK = "doc-writer/fake_write"      # 가짜 쓰기 결과 JSON 의 표지
 FIG_LINE = re.compile(r'^!\[([^\]]*)\]\(([^)"]*?)(?:\s+"(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)")?\)\s*$')   # write_doc.FIG_RX 와 같은 꼴
+CELL_FIG = re.compile(r'!\[[^\]|]*\]\(([^)"|]*?)(?:\s+"\d+(?:\.\d+)?x\d+(?:\.\d+)?")?\)')   # 표 칸 그림(write_doc._cell_pics)
 PROFILE_RE = re.compile(r"^[a-z0-9-]{1,64}$")
 ONLY_RE = re.compile(r"^\d{1,3}(,\d{1,3}){0,199}$")
 # render(v1.5): 슬라이드·쪽·차트 번호 1,3-5 — render_office_doc.PAGES_RE 와 같은 꼴
@@ -434,8 +435,11 @@ def check_write(root, real):
     body = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     for ln in body.splitlines():
         g = FIG_LINE.match(ln.rstrip())
-        if g and g.group(2).strip():                             # 없는 그림은 작성기가 자리 표시로 둔다 — 있는 파일만 확장자를 본다
-            fig = _inside_file(root, g.group(2), "그림", None)
+        paths = [g.group(2)] if g and g.group(2).strip() else []  # 없는 그림은 작성기가 자리 표시로 둔다 — 있는 파일만 확장자를 본다
+        if ln.lstrip().startswith("|"):                          # 표 칸 그림(P-114 — 칸 글자 '<br>' 사이 그림 줄)
+            paths += [x for x in CELL_FIG.findall(ln) if x.strip()]
+        for path in paths:
+            fig = _inside_file(root, path, "그림", None)
             if os.path.isfile(fig) and os.path.splitext(fig)[1].lower() not in IMG_EXT:
                 raise Reject("명세 그림: 허용되지 않은 확장자")
             if drm_signature(fig) is True:

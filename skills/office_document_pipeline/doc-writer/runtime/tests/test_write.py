@@ -1061,6 +1061,36 @@ class TestWrite(Base):
     def test_style_not_applied_is_caught(self):
         self.assert_fails(self.run_write(self.fake(fail_actions=("Style",))), "쓴 블록이 명세와 다르다")
 
+    AC_ROW = "| 가 | 1.0<br>(시험) |"
+
+    def test_cell_autocorrect_is_caught_with_cell(self):
+        """P-115 실측 — 한/글은 다른 칸으로 옮길 때 칸 글자 '2026.11.11~12' 를 '2026.11.11.~12' 로 고친다. 저장하지 않고, 오류에
+        어긋난 칸(1부터 센 줄·칸)과 처음 다른 자리(글자 코드)를 보인다 — 예전에는 표 앞 두 줄만 보여 기대·실제가 같아 보였다."""
+        spec = SPEC.replace(self.AC_ROW, self.AC_ROW + "\n| 2026.11.11~12 | 끝 |")
+        r = self.run_write(self.fake(), spec=spec)
+        self.assert_fails(r, "쓴 블록이 명세와 다르다")
+        self.assertIn("'cell': [3, 1]", r["error"])
+        self.assertIn("2026.11.11.~12 [11번째 U+002E]", r["error"])
+        self.assertIn("2026.11.11~12 [11번째 U+007E]", r["error"])
+
+    def test_cell_autocorrect_not_applied_where_hangul_keeps_it(self):
+        """마침표를 넣은 표기, 표의 마지막 칸(칸을 떠나지 않는다), 자동 고침을 끈 흉내(음성 대조)는 그대로 저장된다."""
+        for i, row in enumerate(("| 2026.11.11.~12 | 끝 |", "| 끝 | 2026.11.11~12 |")):
+            spec = SPEC.replace(self.AC_ROW, self.AC_ROW + "\n" + row).replace("out/doc.hwpx", "out/doc%d.hwpx" % i)
+            r = self.run_write(self.fake(), spec=spec)
+            self.assertTrue(r["ok"], (row, r.get("error")))
+        f = self.fake()
+        f.autocorrect = False
+        r = self.run_write(f, spec=SPEC.replace(self.AC_ROW, self.AC_ROW + "\n| 2026.11.11~12 | 끝 |"))
+        self.assertTrue(r["ok"], r.get("error"))
+
+    def test_paragraph_mismatch_shows_first_difference(self):
+        """문단 어긋남은 앞 40자가 아니라 처음 다른 자리 앞뒤를 보인다(긴 문단 끝이 달라도 드러난다)."""
+        long = "가" * 60
+        want, got = wd._diff_at(long + "A", long + "B")
+        self.assertTrue(want.endswith("[61번째 U+0041]") and got.endswith("[61번째 U+0042]"), (want, got))
+        self.assertTrue(want.startswith("…"), want)
+
     def test_front_change_is_caught(self):
         class Spill(FakeHwp):                                             # 쓰는 동안 표지 글자가 바뀌면
             def Run(self, name):
@@ -2851,6 +2881,13 @@ class TestFakeWrite(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_fake_write_gate_catches_hangul_autocorrect(self):
+        """P-115 — 실제 한/글 쓰기(전체 ATD 약 5분)가 끝에서야 거절하던 칸 자동 고침을 가짜 쓰기 판정이 몇 초 안에 잡는다."""
+        body = self.BODY.replace("| 1 | 2 |", "| 2026.11.11~12 | 2 |")
+        out = self.fw(self.HEAD + body)
+        self.assertFalse(out["all_ok"], out["checks"])
+        self.assertTrue(self.fw(self.HEAD + body.replace("11~12", "11.~12"))["all_ok"])
+
     def test_fake_write_checks_catch_sabotage(self):
         """판정마다 그 판정을 거짓으로 만드는 작성기·명세를 넣으면 그 판정이 거짓이고 all_ok 도 거짓이다 — 판정을 늘 참으로 바꾸면
         이 시험이 알린다(검토 P-051 D2-③-02). 바꾸지 않은 작은 명세는 모두 참."""
@@ -3435,13 +3472,191 @@ class TestLayout2(Base):
         self.assertIn("칸 병합이 명세와 다르다(3곳)", r["error"])                 # 세로 둘 + 가로 하나
         self.assertIn("가로 병합", [b["what"] for b in r["check"]["table_format"]])
 
+    def test_body_and_block_merge(self):                                         # P-106 — 성적서 머리·식별 칸
+        tbl = ("표: 성적서 식별\n| 항목 | 값 | 항목 | 값 |\n|---|---|---|---|\n| 프로젝트 명 | 유무인 복합운용 | << | << |\n"
+               "| 품명 | LMV | 품번 | 909 |\n| 결재 | 서명란 | << | 비고 |\n| ^^ | ^^ | ^^ | 끝 |\n")
+        spec = self.spec().replace("표: 소프트웨어 목록\n| 이름 | 버전 |\n|---|---|\n| 가 | 1.0 |\n| 나 | 2.0 |\n", tbl)
+        blk = [b for b in wd.parse_spec(spec)[1] if b["kind"] == "table"][0]
+        self.assertEqual((blk["hmerges"], blk["blocks"], blk.get("merges")), ([[1, 1, 3]], [[3, 1, 2, 2]], [[3, 0, 2]]))
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual([m["at"] for m in r["objects"][0]["merges"]], [[3, 1, 2, 2], [3, 0, 2], [1, 1, 3]])   # 뒤 묶음부터
+        self.assertEqual(r["objects"][0]["merges"][0]["dir"], "block")
+        cells = {(c.get("RowAddr"), c.get("ColAddr")): (c.get("RowSpan"), c.get("ColSpan")) for c in self.table_el().iter("CELL")}
+        self.assertEqual((cells[("1", "1")], cells[("3", "1")], cells[("3", "0")], ("4", "1") in cells, ("3", "2") in cells,
+                          ("4", "2") in cells, cells[("4", "3")]), (("1", "3"), ("2", "2"), ("2", "1"), False, False, False, ("1", "1")))
+        self.assertEqual(r["plan"]["merges"], 3)
+        self.assertEqual(r["check"]["table_format"], [])
+        r = self.run_write(self.plain(merge_ignore=True), spec.replace("out/doc.hwpx", "out/doc2.hwpx"))
+        self.assertFalse(r["ok"])
+        self.assertIn("칸 병합이 명세와 다르다(4곳)", r["error"])                 # 가로 하나 + 세로 하나 + 묶음 둘(세로·가로)
+
+    def test_wide_cell_not_measured_in_first_column(self):                        # P-106 — 합친 칸 글자는 첫 칸 너비에 넣지 않음
+        rows = [["가", "나", "다"], ["긴 글자 " * 12, "", ""]]
+        st = [["s"] * 3] * 2
+        a = wd.ts.fit_table(rows, st, {}, 40000)
+        b = wd.ts.fit_table(rows, st, {}, 40000, spans={(1, 0): 3})
+        self.assertGreater(a["widths"][0], b["widths"][0])
+        self.assertEqual(wd.wide_cells([[1, 0, 3]], [[2, 1, 2, 2]]), {(1, 0): 3, (2, 1): 2})
+
+    def test_page_break_bold_style_para(self):                                   # P-108 — 쪽 나눔·굵게·스타일 줄 나눔 기준
+        sp = '"style_para": {"03_본문_내용": {"BreakLatinWord": "글자"}, "07_도표내용_본문혼합": {"BreakLatinWord": "글자"}}, "keys":'
+        spec = (self.spec().replace('"keys":', sp, 1).replace("## 나 절\n", "[쪽 나눔]\n## 나 절\n", 1)
+                .replace("가 절 내용.\n", "**가 절 내용.**\n뒤 문단.\n", 1))
+        blocks = wd.parse_spec(spec)[1]
+        self.assertEqual([b.get("bold") for b in blocks if b["kind"] == "para"][:2], [True, None])
+        self.assertEqual([b["text"] for b in blocks if b.get("page_before")], ["나 절"])
+        items = wd.plan(blocks, wd.STYLES, pictures=True, layout=LAYOUT_ALL)
+        i = [x.get("text") for x in items].index("나 절")
+        self.assertFalse(items[i - 1].get("gap"))                                 # 쪽을 나누면 앞 빈 줄 없음
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        pf = r["check"]["para_format"]
+        self.assertEqual({k: pf[k] for k in ("bold", "bold_leak", "page_before", "page_leak", "style_para")},
+                         {k: [] for k in ("bold", "bold_leak", "page_before", "page_leak", "style_para")})
+        self.assertGreater(pf["style_para_checked"], 2)
+        self.assertEqual(r["warnings"], [])
+        self.assertIn(("Action", "ParagraphShape"), self.f.log)
+        for k, warn in (("para_items_ignore", "쪽 나눔"), ("bold_ignore", "굵게")):     # 듣지 않으면 경고(저장은 함)
+            r = self.run_write(self.plain(**{k: True}), spec.replace("out/doc.hwpx", "out/%s.hwpx" % k))
+            self.assertTrue(r["ok"], r.get("error"))
+            self.assertTrue(any(w.startswith(warn) for w in r["warnings"]), r["warnings"])
+        r = self.run_write(self.plain(para_items_ignore=True), spec.replace("out/doc.hwpx", "out/sp.hwpx"))
+        self.assertTrue(r["check"]["para_format"]["style_para"])
+
+    def test_style_para_on_merged_cells(self):                                   # P-109 — 합친 칸에 줄 나눔 기준 다시
+        tbl = ("표: 작성 범위\n| CSC | CSU |\n|---|---|\n| 가 CSC | 1 CSU |\n| ^^ | 2 CSU |\n| 나 CSC | 3 CSU |\n")
+        sp = ('"style_para": {"03_본문_내용": {"BreakLatinWord": "글자"}, "06_도표내용_본문중앙": {"BreakLatinWord": "글자"}, '
+              '"07_도표내용_본문혼합": {"BreakLatinWord": "글자"}}, "keys":')
+        spec = self.spec().replace('"keys":', sp, 1).replace(
+            "표: 소프트웨어 목록\n| 이름 | 버전 |\n|---|---|\n| 가 | 1.0 |\n| 나 | 2.0 |\n", tbl)
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        log = self.f.log
+        i = next(k for k, c in enumerate(log) if c[0] == "TableMergeCell")
+        self.assertIn(("Action", "ParagraphShape"), log[i:i + 6])                   # 합친 뒤 곧바로 다시 입힘
+        self.assertEqual(r["check"]["para_format"]["style_para"], [])               # 표가 든 문단(글자 없음)은 보지 않음
+
+    def test_cell_classes_grid_table(self):                                       # P-113 — 시험 항목 표(칸 등급·격자)
+        tbl = ("표: 시험 항목\n| [[h]]추적 항목 | << | [[h]]연결 정보 | << |\n| [[c]]시험항목 | << | ATD-1 | << |\n"
+               "| [[b]]요구사항 | << | << | << |\n| ○ 가 요구 | << | << | << |\n| [[n]]※ 작성 필요: 값 | << | << | << |\n")
+        spec = self.spec().replace("표: 소프트웨어 목록\n| 이름 | 버전 |\n|---|---|\n| 가 | 1.0 |\n| 나 | 2.0 |\n", tbl)
+        blk = [b for b in wd.parse_spec(spec)[1] if b["kind"] == "table"][0]
+        self.assertEqual((blk["cls"][0][0], blk["cls"][2][0], blk["rows"][0][0], blk["header"]), ("h", "b", "추적 항목", False))
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual(r["check"]["table_format"], [])
+        w = [c for c in self.f.log if c[0] == "TableCreateWidth"][0][2]
+        self.assertEqual(len(set(w)), 1)                                           # 격자: 칸 너비 모두 같음
+        root = wd.ts.load(self.f.docs["doc.hwpx"])[0]
+        bold = {c.get("Id"): c.find("BOLD") is not None for c in root.iter("CHARSHAPE")}
+        cells = {(c.get("RowAddr"), c.get("ColAddr")): c for c in self.table_el().iter("CELL")}
+        t = cells[("2", "0")].find("PARALIST/P/TEXT")
+        self.assertTrue(bold.get(t.get("CharShape")))                              # b = 굵게
+        t = cells[("3", "0")].find("PARALIST/P/TEXT")
+        self.assertFalse(bold.get(t.get("CharShape")))                             # 다음 칸으로 이어지지 않음
+        r = self.run_write(self.plain(bold_ignore=True), spec.replace("out/doc.hwpx", "out/doc2.hwpx"))
+        self.assertIn("굵게", [b["what"] for b in r["check"]["table_format"]])
+        spec3 = spec.replace("표: 시험 항목\n", "열 너비: 1 3 2 2\n표: 시험 항목\n").replace("out/doc.hwpx", "out/doc3.hwpx")
+        r = self.run_write(self.plain(), spec3)
+        self.assertTrue(r["ok"], r.get("error"))
+        w = [c for c in self.f.log if c[0] == "TableCreateWidth"][-1][2]
+        self.assertAlmostEqual((w[1] + wd.CELL_LR) / (w[0] + wd.CELL_LR), 3, delta=0.05)   # 열 너비 비율(ColWidth = 너비 - 좌우 여백)
+        with self.assertRaises(wd.SpecError):
+            wd.parse_spec(spec.replace("표: 시험 항목\n", "열 너비: 1 2\n표: 시험 항목\n"))
+
+    def test_cell_picture(self):                                                  # P-114 — 표 칸 안 그림(예상 결과 화면)
+        (Path(wd.ROOT) / "figs").mkdir(exist_ok=True)
+        (Path(wd.ROOT) / "figs" / "s.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        tbl = ("표: 시험 항목\n| [[h]]단계 | [[h]]예상 결과 |\n| 1 | 초록색이다.<br>![상태](figs/s.png \"40x12\") |\n"
+               "| 2 | ![상태](figs/s.png \"30x20\")<br>끝 |\n")
+        spec = self.spec().replace("표: 소프트웨어 목록\n| 이름 | 버전 |\n|---|---|\n| 가 | 1.0 |\n| 나 | 2.0 |\n", tbl)
+        items = wd.plan(wd.parse_spec(spec)[1], wd.STYLES, pictures=True, layout=LAYOUT_ALL)
+        t = [x for x in items if x["type"] == "table"][0]
+        self.assertEqual(t["rows"][1][1], '초록색이다.\n![상태](figs/s.png "40x12")')
+        f = [x for x in items if x["type"] == "picture"]
+        if f and items.index(f[0]) > items.index(t):                               # 칸 그림 표 뒤 그림 — 새 번호(한/글은 캡션 없는 개체도 셈)
+            self.assertEqual(f[0]["cap"].get("newnum"), 1)
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual((r["plan"]["cell_pictures"], r["check"]["cell_pictures"]), (2, 2))
+        self.assertEqual([c[3:] for c in self.f.log if c[0] == "InsertPicture" and c[1] == "s.png"], [(40.0, 12.0), (30.0, 20.0)])
+        cells = {(c.get("RowAddr"), c.get("ColAddr")): c for c in self.table_el().iter("CELL")}
+        ps = cells[("1", "1")].findall("PARALIST/P")
+        self.assertEqual((len(ps), ps[1].find(".//PICTURE") is not None), (2, True))
+        r = self.run_write(self.plain(), spec.replace("out/doc.hwpx", "out/doc2.hwpx"), pictures=False)
+        self.assertTrue(r["ok"], r.get("error"))                                   # 그림 없이 — 그림 줄을 뺀다
+        self.assertEqual(r["plan"]["cell_pictures"], 0)
+        for bad in ('![상태](figs/s.png)', '![상태](figs/없음.png "40x12")', '![상태](figs/s.png "170x12")',
+                    '![상태](../s.png "40x12")'):
+            with self.assertRaises(wd.SpecError, msg=bad):
+                wd.plan(wd.parse_spec(spec.replace('![상태](figs/s.png \"40x12\")'.replace('\\', ''), bad))[1],
+                        wd.STYLES, pictures=True, layout=LAYOUT_ALL)
+
+    def test_page_refs(self):                                                     # P-113 — '1.2(p3)' 꼴 쪽 인용
+        spec = self.spec().replace("가 절 내용.\n", "가 절 내용 {{쪽:다 항}} 과 {{절쪽:나 절}} 참조.\n", 1)
+        items = wd.plan(wd.parse_spec(spec)[1], wd.STYLES, pictures=True, layout=LAYOUT_ALL)
+        t = next(x["text"] for x in items if x.get("text", "").startswith("가 절 내용"))
+        self.assertRegex(t, r"^가 절 내용 1\.3\.1\(p〔\d+〕\) 과 1\.2 나 절\(p〔\d+〕\) 참조\.$")
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        pr = r["page_refs"]
+        self.assertEqual((pr["missing"], len(pr["pages"])), ([], 2))
+        got = [b["text"] for b in wd.written_blocks(wd.hp.parse(self.f.docs["doc.hwpx"]), 0) if b["type"] == "para"]
+        self.assertTrue(any(re.match(r"^가 절 내용 1\.3\.1\(p\d+\) 과 1\.2 나 절\(p\d+\) 참조\.$", x) for x in got), got)
+        self.assertFalse(any("〔" in x for x in got))
+
+    def test_page_refs_moved_fixed(self):                                         # P-113 — 바꾼 글자 길이로 쪽이 밀리면 다시 고침
+        spec = self.spec().replace("가 절 내용.\n", "가 절 내용 {{쪽:다 항}} 과 {{절쪽:나 절}} 참조.\n", 1)
+        real, seen = wd.print_page, {}
+        def fake_page(s, para, reads=None):                   # 처음 읽기는 5, 두 번째부터 '다 항'(뒤 문단)만 6
+            seen[para] = seen.get(para, 0) + 1
+            return 6 if seen[para] > 1 and para == max(seen) else 5
+        with mock.patch.object(wd, "print_page", fake_page):
+            r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        pr = r["page_refs"]
+        self.assertEqual(pr["moved"], {})
+        self.assertEqual(len(pr["fixed"]), 1, pr)
+        got = [b["text"] for b in wd.written_blocks(wd.hp.parse(self.f.docs["doc.hwpx"]), 0) if b["type"] == "para"]
+        self.assertTrue(any(x == "가 절 내용 1.3.1(p6) 과 1.2 나 절(p5) 참조." for x in got), got)
+        self.assertIs(wd.print_page, real)
+
+    def test_page_break_spec_errors(self):
+        head = '```json\n{"template": "t.hwpx", "out": "o.hwpx"%s}\n```\n# 개요\n'
+        for bad in ("[쪽 나눔]\n표: t\n| a |\n|---|\n| b |\n", "가.\n[쪽 나눔]\n", "[쪽 나눔]\n[쪽 나눔]\n가.\n"):
+            with self.assertRaises(wd.SpecError, msg=bad):
+                wd.parse_spec(head % "" + bad)
+        for sp in ('{"03_본문_내용": {"BreakLatinWord": "낱자"}}', '{"03_본문_내용": {"Align": "글자"}}', '[1]'):
+            with self.assertRaises(wd.SpecError, msg=sp):
+                wd.parse_spec(head % (', "style_para": ' + sp) + "가.\n")
+        b = wd.parse_spec(head % "" + "**가 **나** 다**\n")[1][1]                  # 안에 ** 가 있으면 굵게 아님(글자 그대로)
+        self.assertEqual((b.get("bold"), b["text"]), (None, "**가 **나** 다**"))
+
     def test_merge_spec_errors(self):
         for bad in ("| ^^ | b |\n|---|---|\n| x | y |\n", "| a | b |\n|---|---|\n| ^^ | y |\n",
                     "| << | b |\n|---|---|\n| x | y |\n",                  # 맨 왼쪽 칸
-                    "| a | b |\n|---|---|\n| x | << |\n",                  # 본문 줄(제목 줄만)
-                    "| a | b |\n| x | << |\n"):                             # 제목 줄 없는 표
-            with self.assertRaises(wd.SpecError):
+                    "| a | b |\n|---|---|\n| << | y |\n",                  # 본문 줄 맨 왼쪽 칸
+                    "| a | b | c |\n|---|---|---|\n| x | y | z |\n| ^^ | << | w |\n",   # 세로로 합친 칸 오른쪽 '<<'
+                    "| a | b | c |\n|---|---|---|\n| x | << | z |\n| ^^ | v | w |\n",   # 묶음이 네모가 아님
+                    "| a | b | c |\n|---|---|---|\n| x | << | z |\n| u | ^^ | w |\n",   # 가로 묶음 아래 칸만 '^^'
+                    "| a | << |\n| ^^ | ^^ |\n"):                           # 제목 줄 없는 표 첫 줄 아래는 되지만 — 아래 시험
+            if bad.startswith("| a | << |\n| ^^ | ^^ |"):
+                continue
+            with self.assertRaises(wd.SpecError, msg=bad):
                 wd.parse_spec('```json\n{"template": "t.hwpx", "out": "o.hwpx"}\n```\n# 개요\n표: t\n' + bad)
+        def blk(t):
+            return [x for x in wd.parse_spec('```json\n{"template": "t.hwpx", "out": "o.hwpx"}\n```\n# 개요\n표: t\n' + t)[1]
+                    if x["kind"] == "table"][0]
+        b = blk("| a | b |\n|---|---|\n| x | << |\n")                          # 본문 줄 가로 병합(P-106)
+        self.assertEqual((b["hmerges"], b["rows"][1], b.get("blocks")), ([[1, 0, 2]], ["x", ""], None))
+        b = blk("| a | b |\n| x | << |\n")                                      # 제목 줄 없는 표도
+        self.assertEqual(b["hmerges"], [[1, 0, 2]])
+        b = blk("| 제목 | << | 결재 |\n| ^^ | ^^ | 서명 |\n")                    # 제목 줄 없는 표: 첫 줄부터 2×2 묶음(P-106)
+        self.assertEqual((b["blocks"], b.get("merges"), b.get("hmerges"), b["rows"]),
+                         ([[0, 0, 2, 2]], None, None, [["제목", "", "결재"], ["", "", "서명"]]))
+        b = blk("| a | b | c |\n|---|---|---|\n| x | << | z |\n| ^^ | << | w |\n")   # 묶음 안 칸은 '^^'·'<<' 어느 쪽도
+        self.assertEqual(b["blocks"], [[1, 0, 2, 2]])
         b = [x for x in wd.parse_spec('```json\n{"template": "t.hwpx", "out": "o.hwpx"}\n```\n# 개요\n표: t\n'
                                       '| a | b |\n| ^^ | y |\n')[1] if x["kind"] == "table"][0]
         self.assertEqual(b["merges"], [[0, 0, 2]])                                # 제목 줄 없는 표는 첫 줄과도

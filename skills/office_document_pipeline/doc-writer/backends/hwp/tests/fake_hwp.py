@@ -101,6 +101,8 @@ class _Action:
             self.h._param_default(name)
         if name == "ParagraphShape":                   # 문단 모양 — 앞 호출의 SetItem 값이 남지 않게(실제는 캐럿 문단 값)
             self.h.HParameterSet.HParaShape.HSet.items.clear()
+        if name == "CharShape":                        # 글자 모양 — 굵게(P-108) SetItem 값이 남지 않게
+            self.h.HParameterSet.HCharShape.HSet.items.clear()
         self.h.defaults_got.add(name)
         return True
 
@@ -122,6 +124,8 @@ class _Action:
                 raise RuntimeError("fake: Execute NewNumber without GetDefault")
             self.h.defaults_got.discard("NewNumber")
             return self.h._new_number(ps.HAutoNum)
+        if self.h.cell is not None and name == "ParagraphShape":            # 칸 문단 모양(P-108 style_para)
+            return self.h._cell_para_items(ps.HParaShape.HSet.items)
         if self.h.cell is not None and name in ("InsertText", "Style"):     # 표 칸 안 (P-027 작성기)
             return self.h._cell_action(name, ps)
         if self.h.cell is not None and name == "CellBorderFill":            # 칸 테두리/배경 (P-040 표 서식)
@@ -148,12 +152,16 @@ class _Action:
             self.h.inserted.append(ps.HInsertText.Text)    # Clear 로 지워지지 않는 기록
         elif name == "Style":
             return self.h._apply_style(ps.HStyle.Apply)
+        elif name == "CharShape" and self.h.hwpml is not None and "Bold" in ps.HCharShape.HSet.items:   # 굵게(P-108)
+            return self.h._char_bold(int(ps.HCharShape.HSet.items["Bold"]))
         elif name == "CharShape" and self.h.hwpml is not None:              # 글자 크기만 (P-031 본문 글자 크기)
             return self.h._char_height(ps.HCharShape.Height)
         elif name == "StyleDelete" and self.h.hwpml is not None:            # 스타일 지우기 (P-033 PoC 흉내)
             return self.h._style_delete(ps.HStyleDelete.Target, ps.HStyleDelete.Alternation)
         elif name == "ParagraphShape" and self.h.hwpml is not None:         # 개요 수준 (P-031 제목 수준 고치기)
             items = ps.HParaShape.HSet.items
+            if set(items) & set(self.h.PARA_ITEMS):                         # 쪽 나눔·줄 나눔 기준 (P-108)
+                return self.h._para_items(items)
             if "KeepWithNext" in items:                                     # 다음 문단과 함께 (P-068 F4)
                 if self.h.keep_fail:
                     return False
@@ -211,11 +219,11 @@ class _GenAction:
         if self.name != "StyleChangeToCurrentShape" or h.hwpml is None or h.restyle_mode == "nosubset":
             return True
         el = h._para_el(h.caret)
-        st = h._head_items(h.hwpml, "STYLE").get(el.get("Style", "0"))
+        st = h._head_items(h._hd, "STYLE").get(el.get("Style", "0"))
         text = el.find("TEXT")
         cur = h._charshape_attrs(text.get("CharShape", "0") if text is not None else "0").get("Height")
         own = h._charshape_attrs(h._attr(st, "CharShape") or "0").get("Height")
-        styles = h._head_items(h.hwpml, "STYLE")
+        styles = h._head_items(h._hd, "STYLE")
         ps.items["NameLocal"] = (h._attr(styles["0"], "Name") if h.restyle_mode in ("zero", "rename", "wrongtarget")
                                  else h._attr(st, "Name"))
         ps.items["Type"] = 0
@@ -230,7 +238,7 @@ class _GenAction:
             return True
         name = ps.Item("NameLocal")
         if h.restyle_mode == "rename" and name != getattr(self, "default_name", name):
-            sid = next(k for k, v in h._head_items(h.hwpml, "STYLE").items() if h._attr(v, "Name") == self.default_name)
+            sid = next(k for k, v in h._head_items(h._hd, "STYLE").items() if h._attr(v, "Name") == self.default_name)
             h._set_head_attr("STYLE", sid, "Name", name)
             return True
         cs = ps.Item("CharShape")
@@ -238,7 +246,7 @@ class _GenAction:
             return True
         if h.restyle_mode == "wrongtarget":                                  # 이름을 무시하고 기본 대상(바탕글)을 바꾸면
             name = self.default_name
-        sid = next((k for k, v in h._head_items(h.hwpml, "STYLE").items() if h._attr(v, "Name") == name), None)
+        sid = next((k for k, v in h._head_items(h._hd, "STYLE").items() if h._attr(v, "Name") == name), None)
         return h._restyle(h.caret, cs.Item("Height"), collateral=h.restyle_mode == "collateral", sid=sid)
 
 
@@ -283,7 +291,60 @@ class _FakeCtrl:
             self.owner._put_para(self.para, el)
 
 
+_HEAD_CACHE = {}
+
+
 class FakeHwp:
+    # 표 칸 편집 동안 표가 든 최상위 문단을 해석한 채 들고 있는다(P-113 — 큰 표에서 칸마다 문단 전체를 다시 해석하던 것이 가짜 쓰기를
+    # 수십 분으로 늘렸다). hwpml 을 읽으면 바뀐 것을 먼저 글자로 되돌리고(flush), 다른 곳을 바꾼 글자가 오면 그 문단 글자가 그대로인지
+    # 보고 자리를 옮기거나 버린다. 칸 밖(self.cell is None)에서는 들고 있지 않는다.
+    _pc = None
+
+    @property
+    def hwpml(self):
+        self._flush_pc()
+        return self.__dict__.get("_hx")
+
+    @hwpml.setter
+    def hwpml(self, v):
+        pc, old = self._pc, self.__dict__.get("_hx")
+        keep = False
+        if pc is not None and not pc["dirty"] and v is not None and old is not None and self.__dict__.get("cell") is not None:
+            d = len(v) - len(old)
+            if v[pc["s"]:pc["e"]] == pc["xml"]:
+                keep = True
+            elif v[pc["s"] + d:pc["e"] + d] == pc["xml"]:
+                pc["s"], pc["e"], keep = pc["s"] + d, pc["e"] + d, True
+        if not keep:
+            self._pc = None
+        self.__dict__["_hx"] = v
+
+    @property
+    def _hd(self):
+        """머리 정보만 볼 때 — 들고 있는 칸 문단을 되돌리지 않은 글자(머리는 본문 앞이라 그대로다. P-113 속도)."""
+        return self.__dict__.get("_hx")
+
+    def _head_edit(self, fn):
+        """머리 글자만 fn 으로 바꾼다 — 들고 있는 칸 문단은 자리만 옮긴다(P-113 속도)."""
+        hx, pc = self.__dict__.get("_hx"), self._pc
+        b = hx.find("<BODY") if hx else -1
+        if pc is None or b < 0 or pc["s"] < b:
+            self.hwpml = fn(self.hwpml)
+            return
+        new = fn(hx[:b])
+        d = len(new) - b
+        self.__dict__["_hx"] = new + hx[b:]
+        pc["s"], pc["e"] = pc["s"] + d, pc["e"] + d
+
+    def _flush_pc(self):
+        pc = self._pc
+        if pc is not None and pc["dirty"]:
+            import xml.etree.ElementTree as ET
+            x = ET.tostring(pc["el"], encoding="unicode")
+            hx = self.__dict__["_hx"]
+            self.__dict__["_hx"] = hx[:pc["s"]] + x + hx[pc["e"]:]
+            pc["e"], pc["xml"], pc["dirty"] = pc["s"] + len(x), x, False
+
     def __init__(self, open_ok=True, slow_export=0, version="13, 0, 0, 3903", module_ok=False,
                  save_head=b"BMS DocuRay\x03\x01\x00\x00\x00", hwpml_body=None, fail_actions=(),
                  unsettable=None, hwpml=None, fields=None, put_broken=False, docs=None):
@@ -337,6 +398,8 @@ class FakeHwp:
     def Open(self, path, fmt, arg):
         self.log.append(("Open", Path(path).name, fmt, arg))
         if Path(path).name in self.docs:
+            self._ps_clone = {}
+            self._bf_same = {}
             self.hwpml = self.docs[Path(path).name]
         self.caret, self.cpos, self.selection, self.cell, self.find_at = 0, None, None, None, None
         self.caption = None
@@ -411,9 +474,14 @@ class FakeHwp:
             self._CELL_RUNS[name](self)
             return None
         if name == "MoveDocBegin" and self.hwpml is not None:                # 다시 찾기 흉내의 시작 자리 (P-037)
+            self._flush_pc()
+            self._pc = None
             self.find_at, self.selection, self.cell = self.hwpml.find("<BODY>"), None, None
             return None
         if self.hwpml is not None and name in self._CARET_RUNS:
+            if name == "MoveDocEnd" and self.cell is not None:
+                self._flush_pc()
+                self._pc = None
             self.cell = None if name == "MoveDocEnd" else self.cell
             self.find_at = None if name == "MoveDocEnd" else self.find_at
             self._CARET_RUNS[name](self)
@@ -498,11 +566,22 @@ class FakeHwp:
 
     def _para_el(self, i):
         import xml.etree.ElementTree as ET
+        pc = self._pc
+        if pc is not None and pc["i"] == i and self.cell is not None:
+            return pc["el"]
         s, e = self._top_paras()[i]
-        return ET.fromstring(self.hwpml[s:e])
+        x = self.hwpml[s:e]
+        el = ET.fromstring(x)
+        if self.cell is not None and i == self.cell.get("para"):
+            self._pc = {"i": i, "s": s, "e": e, "xml": x, "el": el, "dirty": False}
+        return el
 
     def _put_para(self, i, el):
         import xml.etree.ElementTree as ET
+        pc = self._pc
+        if pc is not None and pc["i"] == i and self.cell is not None:
+            pc["el"], pc["dirty"] = el, True
+            return
         s, e = self._top_paras()[i]
         self.hwpml = self.hwpml[:s] + ET.tostring(el, encoding="unicode") + self.hwpml[e:]
 
@@ -612,13 +691,35 @@ class FakeHwp:
             u = self._units(None, p)
             self._rebuilt(p, u + [("c", ch) for ch in ps.HInsertText.Text])
         else:
-            st = self._head_items(self.hwpml, "STYLE").get(str(ps.HStyle.Apply))
+            st = self._head_items(self._hd, "STYLE").get(str(ps.HStyle.Apply))
             if st is None:
                 return False
             p.set("Style", str(ps.HStyle.Apply))
             p.set("ParaShape", self._attr(st, "ParaShape") or "0")
         self._put_para(self.cell["para"], el)
         return True
+
+    # 한/글 자동 고침 흉내 — 실측 P-115(11-09, drmHWP logs/P-115_evidence/date_test_F_report.md): 칸 글자 '2026.11.11~12' 는
+    # 다른 칸으로 옮기면 '2026.11.11.~12' 가 된다(마지막 칸이면 그대로 — 칸을 떠날 때 고친다). 다른 자동 고침 꼴은 실측 전.
+    # 가짜 쓰기(판정 게이트)가 이 어긋남을 실제 한/글(몇 분) 대신 몇 초 안에 잡게 한다. False = 고치지 않음(음성 대조).
+    autocorrect = True
+    _AUTOCORRECT = (re.compile(r"(?<![\d.])(\d{4}\.\d{1,2}\.\d{1,2})(?=~)"),)
+
+    def _cell_autocorrect(self):
+        el = self._para_el(self.cell["para"])
+        _, plist = self._cell_ps(el)
+        changed = False
+        for p in plist.findall("P"):
+            u = self._units(None, p)
+            text = "".join(v if k == "c" else "\x00" for k, v in u)
+            ends = [m.end() for rx in self._AUTOCORRECT for m in rx.finditer(text)]
+            for e in sorted(ends, reverse=True):
+                u.insert(e, ("c", "."))
+            if ends:
+                self._rebuilt(p, u)
+                changed = True
+        if changed:
+            self._put_para(self.cell["para"], el)
 
     def _cell_move(self, dr, dc):
         el = self._para_el(self.cell["para"])
@@ -628,6 +729,8 @@ class FakeHwp:
         if dc > 0 and c >= cols and r + 1 < rows:
             r, c = r + 1, 0
         if 0 <= r < rows and 0 <= c < cols:
+            if self.autocorrect and (r, c) != (self.cell["r"], self.cell["c"]):
+                self._cell_autocorrect()
             self.cell.update(r=r, c=c, p=0)
 
     def _cell_break(self):
@@ -642,6 +745,8 @@ class FakeHwp:
         self._put_para(self.cell["para"], el)
 
     def _cell_close(self):
+        self._flush_pc()
+        self._pc = None
         self.caret, self.cell, self.cell_block = self.cell["para"], None, False
         self.cpos = len(self._units(self.caret))
 
@@ -681,6 +786,21 @@ class FakeHwp:
                     left.set("Width", str(int(left.get("Width")) + int(x.get("Width"))))
                 rows[r0].remove(x)
             self.log.append(("TableMergeCell", r0, c0, "right", c1 - c0 + 1))
+        elif r1 > r0 and c1 > c0:              # 여러 줄·여러 칸(P-106 — 성적서 머리)
+            top = next(c for c in rows[r0].findall("CELL") if c.get("ColAddr") == str(c0))
+            top.set("RowSpan", str(r1 - r0 + 1))
+            top.set("ColSpan", str(c1 - c0 + 1))
+            for c in range(c0 + 1, c1 + 1):
+                x = next(x for x in rows[r0].findall("CELL") if x.get("ColAddr") == str(c))
+                if top.get("Width") is not None and x.get("Width") is not None:
+                    top.set("Width", str(int(top.get("Width")) + int(x.get("Width"))))
+            for r in range(r0, r1 + 1):
+                for c in range(c0, c1 + 1):
+                    if (r, c) == (r0, c0):
+                        continue
+                    x = next(x for x in rows[r].findall("CELL") if x.get("ColAddr") == str(c))
+                    rows[r].remove(x)
+            self.log.append(("TableMergeCell", r0, c0, "block", r1 - r0 + 1, c1 - c0 + 1))
         else:
             return
         self.merged_at = (r0, c0)
@@ -779,12 +899,17 @@ class FakeHwp:
         return tbl, tbl.findall("ROW")[self.cell["r"]].findall("CELL")[self.cell["c"]]
 
     def _add_borderfill(self, inner):
-        if "<BORDERFILLLIST" not in self.hwpml:
-            self.hwpml = self.hwpml.replace("<MAPPINGTABLE>", "<MAPPINGTABLE><BORDERFILLLIST></BORDERFILLLIST>", 1)
-        nid = str(max([int(x) for x in re.findall(r'<BORDERFILL Id="(\d+)"', self.hwpml)] + [0]) + 1)
-        self.hwpml = self.hwpml.replace("</BORDERFILLLIST>", '<BORDERFILL Id="%s">%s</BORDERFILL></BORDERFILLLIST>' % (nid, inner), 1)
+        hit = self._bf_same.get(inner)                       # 같은 테두리·배경은 다시 쓴다(P-113 — 큰 표 흉내 속도. 한/글도 같은 BorderFill 공유)
+        if hit and '<BORDERFILL Id="%s">%s</BORDERFILL>' % (hit, inner) in self._hd:
+            return hit
+        if "<BORDERFILLLIST" not in self._hd:
+            self._head_edit(lambda x: x.replace("<MAPPINGTABLE>", "<MAPPINGTABLE><BORDERFILLLIST></BORDERFILLLIST>", 1))
+        nid = str(max([int(x) for x in re.findall(r'<BORDERFILL Id="(\d+)"', self._hd)] + [0]) + 1)
+        self._head_edit(lambda x: x.replace("</BORDERFILLLIST>", '<BORDERFILL Id="%s">%s</BORDERFILL></BORDERFILLLIST>' % (nid, inner), 1))
+        self._bf_same = dict(self._bf_same, **{inner: nid})
         return nid
 
+    _bf_same = {}
     shared_edges = True                        # 실측 P-045: 칸 테두리를 입히면 맞닿은 변은 이웃 칸 것도 바뀐다(나중에 입힌 칸이 이긴다)
     #                                            — 실측은 위아래 변(표 6·7 머리 줄 아래)만. 좌우 변도 같다는 것은 흉내의 가정
 
@@ -818,7 +943,7 @@ class FakeHwp:
                       None)
             if nb is None:
                 continue
-            m = re.search(r'<BORDERFILL\b[^>]*\bId="%s"[^>]*>(.*?)</BORDERFILL>' % nb.get("BorderFill"), self.hwpml) \
+            m = re.search(r'<BORDERFILL\b[^>]*\bId="%s"[^>]*>(.*?)</BORDERFILL>' % nb.get("BorderFill"), self._hd) \
                 if nb.get("BorderFill") else None
             inner = m.group(1) if m else "".join('<%s Type="Solid" Width="0.12mm"/>' % t        # TableCreate 기본(실측)
                                                  for t in ("LEFTBORDER", "RIGHTBORDER", "TOPBORDER", "BOTTOMBORDER"))
@@ -872,6 +997,89 @@ class FakeHwp:
 
     keep_fail = False                          # 음성 대조: ParagraphShape(다음 문단과 함께)가 False
     float_ignore = False                       # 음성 대조: 표 쪽 나눔·배치 속성을 받지 않음
+
+    PARA_ITEMS = {"PagebreakBefore": ("PageBreakBefore", {0: "false", 1: "true"}),
+                  "BreakLatinWord": ("BreakLatinWord", {0: "KeepWord", 1: "Hyphenation", 2: "BreakWord"}),
+                  "BreakNonLatinWord": ("BreakNonLatinWord", {0: "false", 1: "true"})}
+    para_items_ignore = False                  # 음성 대조: 쪽 나눔·줄 나눔 기준이 듣지 않음
+    bold_ignore = False                        # 음성 대조: 굵게가 듣지 않음
+
+    def _para_change(self, items):
+        return {self.PARA_ITEMS[k][0]: self.PARA_ITEMS[k][1][int(v)] for k, v in items.items() if k in self.PARA_ITEMS}
+
+    def _para_items(self, items):
+        """쪽 나눔(PagebreakBefore)·줄 나눔 기준 흉내 — 캐럿 문단 문단 모양 사본에(P-108)."""
+        if self.para_items_ignore:
+            return True
+        el = self._para_el(self.caret)
+        el.set("ParaShape", self._clone_parashape(el.get("ParaShape", "0"), **self._para_change(items)))
+        self._put_para(self.caret, el)
+        return True
+
+    def _cell_para_items(self, items):
+        if self.para_items_ignore:
+            return True
+        el = self._para_el(self.cell["para"])
+        _, plist = self._cell_ps(el)
+        p = plist.findall("P")[self.cell["p"]]
+        p.set("ParaShape", self._clone_parashape(p.get("ParaShape", "0"), **self._para_change(items)))
+        self._put_para(self.cell["para"], el)
+        return True
+
+    def _char_bold(self, on):
+        """굵게 흉내(P-108): 켬 = 캐럿 문단 글자 모양을 굵게 사본으로(작성기는 빈 문단에서 켜고 글자를 넣는다 — 넣는 글자는 문단 글자
+        모양을 따른다), 끔 = 이어 넣을 글자만(이미 넣은 글자는 그대로)."""
+        import xml.etree.ElementTree as ET
+        if self.bold_ignore:
+            return True
+        if "</CHARSHAPELIST>" not in self.hwpml:   # 글자 모양 목록이 없는 합성 HWPML(모형) — 목록을 만든다
+            at = "<PARASHAPELIST" if "<PARASHAPELIST" in self.hwpml else "</MAPPINGTABLE>"
+            self.hwpml = self.hwpml.replace(at, "<CHARSHAPELIST></CHARSHAPELIST>" + at, 1)
+        miss = set(re.findall(r'CharShape="(\d+)"', self.hwpml)) - set(self._head_items(self._hd, "CHARSHAPE"))
+        if miss:                                   # 목록에 없는 글자 모양 id(합성 HWPML '0') — 굵게 없는 원본을 먼저 둔다(한 번에)
+            self.hwpml = self.hwpml.replace("</CHARSHAPELIST>", "".join('<CHARSHAPE Id="%s"/>' % c for c in sorted(miss))
+                                            + "</CHARSHAPELIST>", 1)
+        if self.cell is not None:                  # 칸 안(P-113 칸 등급 b): 그 칸 문단 글자 모양
+            el = self._para_el(self.cell["para"])
+            _, plist = self._cell_ps(el)
+            p = plist.findall("P")[self.cell["p"]]
+            for tx in p.findall("TEXT"):
+                src = self._head_items(self._hd, "CHARSHAPE").get(str(tx.get("CharShape", "0")))
+                node = ET.fromstring(src) if src else ET.Element("CHARSHAPE")
+                has = node.find("BOLD") is not None
+                if on and not has:
+                    ET.SubElement(node, "BOLD")
+                elif not on and has and not "".join(tx.itertext()).strip():
+                    node.remove(node.find("BOLD"))
+                else:
+                    continue
+                tx.set("CharShape", self._add_head_item("CHARSHAPE", {}, source_xml=ET.tostring(node, encoding="unicode")))
+            self._put_para(self.cell["para"], el)
+            return True
+        if not on:                             # 끔: 빈 문단이면(새 문단이 앞 굵게를 이어받음) 그 글자 모양을 굵게 없는 사본으로
+            el = self._para_el(self.caret)
+            if any(u[0] == "c" for u in self._units(self.caret, el)):
+                return True
+            for tx in el.findall("TEXT"):
+                src = self._head_items(self._hd, "CHARSHAPE").get(str(tx.get("CharShape", "0")))
+                node = ET.fromstring(src) if src else None
+                if node is not None and node.find("BOLD") is not None:
+                    node.remove(node.find("BOLD"))
+                    tx.set("CharShape", self._add_head_item("CHARSHAPE", {}, source_xml=ET.tostring(node, encoding="unicode")))
+            self._put_para(self.caret, el)
+            return True
+        if "</CHARSHAPELIST>" not in self.hwpml:   # 글자 모양 목록이 없는 합성 HWPML(모형) — 목록을 만든다
+            at = "<PARASHAPELIST" if "<PARASHAPELIST" in self.hwpml else "</MAPPINGTABLE>"
+            self.hwpml = self.hwpml.replace(at, "<CHARSHAPELIST></CHARSHAPELIST>" + at, 1)
+        el = self._para_el(self.caret)
+        for tx in el.findall("TEXT"):
+            src = self._head_items(self._hd, "CHARSHAPE").get(str(tx.get("CharShape", "0")))
+            node = ET.fromstring(src) if src else ET.Element("CHARSHAPE")
+            if node.find("BOLD") is None:
+                ET.SubElement(node, "BOLD")
+            tx.set("CharShape", self._add_head_item("CHARSHAPE", {}, source_xml=ET.tostring(node, encoding="unicode")))
+        self._put_para(self.caret, el)
+        return True
 
     def _para_keep(self, on):
         """다음 문단과 함께 흉내 — 캐럿 문단 문단 모양 사본에 KeepWithNext(P-068)."""
@@ -945,7 +1153,7 @@ class FakeHwp:
             self._rebuilt(p, u[:c] + [("c", ch) for ch in ps.HInsertText.Text] + u[c:])
             self.caption["cpos"] = c + len(ps.HInsertText.Text)
         elif name == "Style":
-            st = self._head_items(self.hwpml, "STYLE").get(str(ps.HStyle.Apply))
+            st = self._head_items(self._hd, "STYLE").get(str(ps.HStyle.Apply))
             if st is None:
                 return False
             p.set("Style", str(ps.HStyle.Apply))
@@ -1108,6 +1316,13 @@ class FakeHwp:
         if self.picture_mode == "ok":
             pic = ET.Element("PICTURE")
             ET.SubElement(pic, "SHAPECOMPONENT", {"CurWidth": str(int(width * 283.465)), "CurHeight": str(int(height * 283.465))})
+            if self.cell is not None:                        # 표 칸 안(P-114 칸 그림): 그 칸 지금 문단 끝에
+                el = self._para_el(self.cell["para"])
+                _, plist = self._cell_ps(el)
+                p = plist.findall("P")[self.cell["p"]]
+                self._rebuilt(p, self._units(None, p) + [("o", pic)])
+                self._put_para(self.cell["para"], el)
+                return object()
             u = self._units(self.caret)
             cpos = len(u) if self.cpos is None else self.cpos
             self._set_units(self.caret, u[:cpos] + [("o", pic)] + u[cpos:])
@@ -1171,6 +1386,13 @@ class FakeHwp:
         end = x.find("</HEAD>", start.start()) if start else -1
         source = x[start.start():end + len("</HEAD>")] if start and end >= 0 else x
         source = re.sub(r"^\ufeff?\s*<\?xml.*?\?>", "", source, count=1, flags=re.S)
+        ls = re.search(r"<%sLIST\b" % tag, source)            # 그 목록만 해석(P-113 — 다른 목록이 바뀌어도 캐시가 산다)
+        le = source.find("</%sLIST>" % tag, ls.start()) if ls else -1
+        if ls and le >= 0:
+            source = source[ls.start():le + len("</%sLIST>" % tag)]
+        hit = _HEAD_CACHE.get((tag, source))                   # 같은 머리 글자면 다시 해석하지 않는다(P-113 — 큰 표 흉내 속도)
+        if hit is not None:
+            return dict(hit)
         data = b"<FAKE_ROOT>" + source.encode("utf-8") + b"</FAKE_ROOT>"
         parser = expat.ParserCreate(encoding="utf-8")
         stack, items = [], {}
@@ -1195,6 +1417,9 @@ class FakeHwp:
             parser.Parse(data, True)
         except expat.ExpatError:
             return {}
+        if len(_HEAD_CACHE) > 64:
+            _HEAD_CACHE.clear()
+        _HEAD_CACHE[(tag, source)] = dict(items)
         return items
 
     @staticmethod
@@ -1211,7 +1436,7 @@ class FakeHwp:
 
     def _add_head_item(self, tag, attrs, source_xml=None):
         import xml.etree.ElementTree as ET
-        items = self._head_items(self.hwpml, tag)
+        items = self._head_items(self._hd, tag)
         nid = str(max([int(k) for k in items] + [-1]) + 1)
         node = ET.fromstring(source_xml) if source_xml else ET.Element(tag)
         node.set("Id", nid)
@@ -1219,7 +1444,7 @@ class FakeHwp:
             if key != "Id":
                 node.set(key, str(value))
         xml = ET.tostring(node, encoding="unicode")
-        self.hwpml = self.hwpml.replace("</%sLIST>" % tag, xml + "</%sLIST>" % tag, 1)
+        self._head_edit(lambda x: x.replace("</%sLIST>" % tag, xml + "</%sLIST>" % tag, 1))
         return nid
 
     def _parashape_attrs(self, x, pid):
@@ -1227,12 +1452,20 @@ class FakeHwp:
         return self._head_attrs(el)
 
     def _clone_parashape(self, pid, **change):
-        a = self._parashape_attrs(self.hwpml, pid)
+        # 같은 원본·같은 바꿈은 같은 사본(한/글도 같은 문단 모양을 하나로 둔다) — 칸마다 사본을 늘려 머리 목록이 커지면 흉내가 느려진다(P-113)
+        key = (str(pid), tuple(sorted((k, str(v)) for k, v in change.items())))
+        cache = self.__dict__.setdefault("_ps_clone", {})
+        hit = cache.get(key)
+        if hit is not None and ('<PARASHAPE Id="%s"' % hit) in self.__dict__.get("_hx", ""):
+            return hit
+        a = self._parashape_attrs(self._hd, pid)
         a.update(change)
-        return self._add_head_item("PARASHAPE", a, source_xml=self._head_items(self.hwpml, "PARASHAPE").get(str(pid)))
+        nid = self._add_head_item("PARASHAPE", a, source_xml=self._head_items(self._hd, "PARASHAPE").get(str(pid)))
+        cache[key] = nid
+        return nid
 
     def _apply_style(self, idx):
-        st = self._head_items(self.hwpml, "STYLE").get(str(idx))
+        st = self._head_items(self._hd, "STYLE").get(str(idx))
         if st is None:
             return False
         sel = self.selection
@@ -1240,7 +1473,7 @@ class FakeHwp:
         cs = self._attr(st, "CharShape")
         for i in paras:
             el = self._para_el(i)
-            old_level = self._parashape_attrs(self.hwpml, el.get("ParaShape", "0")).get("Level", "0")
+            old_level = self._parashape_attrs(self._hd, el.get("ParaShape", "0")).get("Level", "0")
             el.set("Style", str(idx))
             el.set("ParaShape", self._attr(st, "ParaShape") or "0")
             if self.style_keeps_level and old_level not in ("0", None):   # 실측 P-031: SDP '바탕글' 문단(수준 값 4)에
@@ -1255,7 +1488,7 @@ class FakeHwp:
 
     def _style_delete(self, target, alt):
         """스타일 target 을 지우고 그 스타일 최상위 문단을 alt 스타일로(문단·글자 모양도 alt 것). 번호는 다시 매기지 않는다."""
-        items = self._head_items(self.hwpml, "STYLE")
+        items = self._head_items(self._hd, "STYLE")
         if str(target) not in items or str(alt) not in items or str(target) == "0":
             return False
         for k in range(len(self._top_paras())):
@@ -1264,7 +1497,7 @@ class FakeHwp:
                 caret, self.caret, sel, self.selection = self.caret, k, self.selection, None
                 self._apply_style(alt)
                 self.caret, self.selection = caret, sel
-        self.hwpml = self.hwpml.replace(self._head_items(self.hwpml, "STYLE")[str(target)], "", 1)
+        self.hwpml = self.hwpml.replace(self._head_items(self._hd, "STYLE")[str(target)], "", 1)
         return True
 
     def _para_level(self, heading_type, level):
@@ -1280,17 +1513,17 @@ class FakeHwp:
         return True
 
     def _charshape_attrs(self, cid):
-        el = self._head_items(self.hwpml, "CHARSHAPE").get(str(cid))
+        el = self._head_items(self._hd, "CHARSHAPE").get(str(cid))
         return self._head_attrs(el)
 
     def _clone_charshape(self, cid, **change):
         a = self._charshape_attrs(cid)
         a.update(change)
-        return self._add_head_item("CHARSHAPE", a, source_xml=self._head_items(self.hwpml, "CHARSHAPE").get(str(cid)))
+        return self._add_head_item("CHARSHAPE", a, source_xml=self._head_items(self._hd, "CHARSHAPE").get(str(cid)))
 
     def _set_head_attr(self, tag, iid, k, v):
         import xml.etree.ElementTree as ET
-        old = self._head_items(self.hwpml, tag)[str(iid)]
+        old = self._head_items(self._hd, tag)[str(iid)]
         attrs = self._head_attrs(old)
         attrs[k] = str(v)
         opening = re.match(r'''<(?:[^>"']|"[^"]*"|'[^']*')+>''', old).group(0)
@@ -1315,7 +1548,7 @@ class FakeHwp:
         """스타일 정의 바꾸기: 스타일 sid(없으면 문단 i 의 스타일) 글자 모양을 크기만 바꾼 사본으로, 그 스타일 문단 중 옛 스타일
         글자 모양을 쓰던 글자는 새 모양으로(직접 서식은 그대로). collateral 이면 문단 모양 정렬도 바뀐다(음성대조)."""
         sid = sid if sid is not None else self._para_el(i).get("Style", "0")
-        st = self._head_items(self.hwpml, "STYLE")[sid]
+        st = self._head_items(self._hd, "STYLE")[sid]
         old = self._attr(st, "CharShape") or "0"
         if str(self._charshape_attrs(old).get("Height")) == str(height) and not collateral:
             return True
@@ -1346,7 +1579,7 @@ class FakeHwp:
         for s, e in self._top_paras(src):
             el = ET.fromstring(src[s:e])
             name, sps = sstyles.get(el.get("Style", "0"), ("바탕글", "0"))
-            mine = {self._attr(v, "Name"): k for k, v in self._head_items(self.hwpml, "STYLE").items()}
+            mine = {self._attr(v, "Name"): k for k, v in self._head_items(self._hd, "STYLE").items()}
             if name in mine:
                 sid = mine[name]
             else:
@@ -1407,7 +1640,7 @@ class FakeHwp:
         형식은 '1.2.1.' (실측 전 가정 - 생성기는 숫자만 비교한다)."""
         count = [0] * 7
         for i in range(self.caret + 1):
-            a = self._parashape_attrs(self.hwpml, self._para_el(i).get("ParaShape", "0"))
+            a = self._parashape_attrs(self._hd, self._para_el(i).get("ParaShape", "0"))
             if a.get("HeadingType") != "Outline":
                 if i == self.caret:
                     return ""

@@ -1061,6 +1061,8 @@ class TestHwpxWrite(InsertBase):
             ("output_docs/W/f1.md", head + '![그림](../x.png "80x40")\n', "저장소 밖"),
             ("output_docs/W/f2.md", head + '![그림](output_docs/W/x.exe)\n', "확장자"),
             ("output_docs/W/f3.md", head + '![그림](bridge/quarantine/x.png)\n', "입력으로"),
+            ("output_docs/W/c1.md", head + '| a |\n|---|\n| 가<br>![칸](../x.png "40x20") |\n', "저장소 밖"),   # 칸 그림(P-114)
+            ("output_docs/W/c2.md", head + '| a |\n|---|\n| ![칸](output_docs/W/x.exe "40x20") |\n', "확장자"),
         )
         self.spec("output_docs/W/x.exe", "x")
         for path, text, why in cases:

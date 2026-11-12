@@ -1044,17 +1044,20 @@ def refine_lines(cells, widths, need, floor, total):
     return w, {"before": before, "after": [sum(h[0] for h in hs), sum(h[1] for h in hs)]}
 
 
-def fit_table(rows, cell_styles, metrics, avail, inside_lr=DEFAULT_INSIDE_LR, measure=None):
+def fit_table(rows, cell_styles, metrics, avail, inside_lr=DEFAULT_INSIDE_LR, measure=None, spans=None):
     """표 칸 글자·칸 스타일 이름 격자 → {"widths": 칸 너비, "need": 줄바꿈 없는 너비, "word": 낱말 너비, "how", "capped",
     "maxmin": 다듬기 전 너비(fit_columns), "lines": 표 높이 어림 {"before"·"after": [보수, 실제] 줄}} — 줄였을 때만
     maxmin·lines(refine_lines).
-    metrics = style_metrics(템플릿), avail = 표 너비 상한. 칸 너비는 MIN_CELL 아래로 내리지 않는다."""
+    metrics = style_metrics(템플릿), avail = 표 너비 상한. 칸 너비는 MIN_CELL 아래로 내리지 않는다.
+    spans {(줄, 칸): 칸 수} = 가로로 합친 칸(P-106) — 그 글자는 칸 너비 셈에 넣지 않는다(여러 칸 너비 합 안에서 줄을 나눈다)."""
     nc = len(rows[0])
     maxw, minw, hows, cells = [MIN_CELL] * nc, [MIN_CELL] * nc, set(), []
     for r, row in enumerate(rows):
         cells.append([])
         for c, text in enumerate(row):
             m = dict(DEFAULT_METRICS, **(metrics.get(cell_styles[r][c]) or {}))
+            if spans and (r, c) in spans:                     # 가로로 합친 칸 — 첫 칸 너비로 재지 않는다(P-106)
+                text = ""
             a, b, how = cell_need(text, m, inside_lr, measure)
             maxw[c], minw[c] = max(maxw[c], a), max(minw[c], b)
             if (text or "").strip():                          # 빈 칸은 잰 것도 어림한 것도 없다(검토 P-045 D1-②-03)
@@ -1183,6 +1186,7 @@ def check_tables(x, written):
     root, _, elems = load(x)
     bfs = border_fills(root)
     para_align, _, style = shapes(root)
+    bold_cs = {c.get("Id"): c.find("BOLD") is not None for c in root.iter("CHARSHAPE")}   # 칸 등급 b 굵게 대조(P-113)
     up = {c: p for p in root.iter() for c in p}                # 표 → TEXT → 문단(표가 든 문단의 정렬)
     margins = {ps.get("Id"): (dict(ps.find("PARAMARGIN").attrib) if ps.find("PARAMARGIN") is not None else {})
                for ps in root.iter("PARASHAPE")}
@@ -1230,9 +1234,19 @@ def check_tables(x, written):
                 got = para_align.get(p0.get("ParaShape")) if p0 is not None else None
                 if got != "Center":
                     out.append({"table": name, "at": [r0, c0], "what": "병합 칸 가운데", "want": "Center", "got": got})
-        for r0, c0, n in plan.get("hmerges") or []:             # 제목 줄 가로 병합(명세 '<<' — P-078)
+        for r0, c0, n in plan.get("hmerges") or []:             # 가로 병합(명세 '<<' — P-078 제목 줄, P-106 본문 줄)
             if cspans.get((r0, c0)) != n:
                 out.append({"table": name, "at": [r0, c0], "what": "가로 병합", "want": n, "got": cspans.get((r0, c0))})
+        for r0, c0, h, w in plan.get("blocks") or []:           # 여러 줄·여러 칸 묶음(명세 '^^'+'<<' — P-106)
+            if spans.get((r0, c0)) != h:
+                out.append({"table": name, "at": [r0, c0], "what": "세로 병합", "want": h, "got": spans.get((r0, c0))})
+            if cspans.get((r0, c0)) != w:
+                out.append({"table": name, "at": [r0, c0], "what": "가로 병합", "want": w, "got": cspans.get((r0, c0))})
+            if spans.get((r0, c0)) == h and cspans.get((r0, c0)) == w and (r0, c0) in cells:
+                p0 = cells[(r0, c0)].find("PARALIST/P")
+                got = para_align.get(p0.get("ParaShape")) if p0 is not None else None
+                if got != "Center":
+                    out.append({"table": name, "at": [r0, c0], "what": "병합 칸 가운데", "want": "Center", "got": got})
         im = tbl.find("INSIDEMARGIN")
         if see("margin") and plan.get("inside_margin") and im is not None:
             got = [hp._int(im.get(k)) for k in ("Left", "Right", "Top", "Bottom")]
@@ -1268,6 +1282,11 @@ def check_tables(x, written):
                 sname = style.get(p0.get("Style")) if p0 is not None else None
                 if want.get("style") and sname != want["style"]:
                     out.append({"table": name, "at": [r, c], "what": "스타일", "want": want["style"], "got": sname})
+                if want.get("bold"):
+                    runs = [bold_cs.get(tx.get("CharShape"), False) for p in cell.find("PARALIST").findall("P")
+                            for tx in p.findall("TEXT") if "".join(tx.itertext()).strip()]
+                    if runs and not all(runs):
+                        out.append({"table": name, "at": [r, c], "what": "굵게", "want": True, "got": runs})
                 col_hu = plan.get("col_hu")
                 if see("width") and col_hu and cell.get("Width") is not None and c < len(col_hu):
                     w, cw = hp._int(cell.get("Width")), sum(col_hu[c:c + cspan])   # 가로 병합 칸 = 칸 너비 합(P-078)
