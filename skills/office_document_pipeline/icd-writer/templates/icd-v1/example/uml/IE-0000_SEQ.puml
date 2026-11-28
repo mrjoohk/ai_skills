@@ -1,0 +1,16 @@
+@startuml IE-0000_SEQ
+!include icd_style.puml
+autonumber
+participant "제공 CSC\n(BBB)" as P1
+participant "수신 CSC\n(CCC)" as P2
+group 연결 수립
+  P2 -> P1 : 접속 요청
+end
+loop 5 Hz, 운용 중
+  P1 ->> P2 : 상태 데이터: 운용 상태 (IE-0000)
+  P2 ->> P1 : 상태 응답: 수신 확인 (IE-0010)
+end
+break 5 주기 무수신
+  P2 -> P2 : 연결 끊김 처리
+end
+@enduml

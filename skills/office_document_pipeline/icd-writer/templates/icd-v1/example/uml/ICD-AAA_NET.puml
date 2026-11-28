@@ -1,0 +1,15 @@
+@startuml ICD-AAA_NET
+!include icd_style.puml
+nwdiag {
+  network lan_a {
+    address = "192.168.10.0/24"
+    host_a [address = "192.168.10.11", description = "통제 PC\n(AAA)"];
+    host_b [address = "192.168.10.21", description = "연동 PC\n(EEE)"];
+  }
+  network lan_b {
+    address = "192.168.20.0/24"
+    host_a [address = "미확인"];
+    host_c [address = "192.168.20.31", description = "외부 체계\n(XXX)"];
+  }
+}
+@enduml

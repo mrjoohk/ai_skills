@@ -109,8 +109,8 @@ class TestNewSpec(unittest.TestCase):
             ns.new_spec(f, "XYZ")
 
     def test_type_templates_fill_identifier_and_body(self):
-        """문서 종류 템플릿(SSS·SRS·HRS·SUM)이 있으면 식별자 절과 3장부터를 채운다 — 명세 검사 오류 0."""
-        for t in ("SSS", "SRS", "HRS", "SUM"):
+        """문서 종류 템플릿(SSS·SRS·HRS·SUM·ICD·SDD)이 있으면 식별자 절과 3장부터를 채운다 — 명세 검사 오류 0."""
+        for t in ("SSS", "SRS", "HRS", "SUM", "ICD", "SDD"):
             text, left, _ = ns.new_spec(facts(), t, today=TODAY)
             self.assertEqual(left, [], t)
             self.assertNotIn("문서 종류 템플릿 templates/", text, t)               # 식별자 절이 작성 필요로 남지 않았다
@@ -124,7 +124,15 @@ class TestNewSpec(unittest.TestCase):
         hrs = ns.new_spec(facts(), "HRS", today=TODAY)[0]
         self.assertNotIn("Use Case", hrs)
         self.assertIn("R-AAA-HFR-001", hrs)
-        stub = ns.new_spec(facts(), "SDD", today=TODAY)[0]                         # 종류 템플릿이 없으면 장 뼈대
+        icd = ns.new_spec(facts(), "ICD", today=TODAY)[0]
+        self.assertIn("| 보기 연동 체계 | EXT | 타 연동체계 |", icd)                         # =글자 고정 칸
+        self.assertIn("| 체계 내 연동장비 | BCS | 상태 송신 CSC | STS |", icd)
+        self.assertIn("### <메시지명>(IE-0000)", icd)
+        sdd = ns.new_spec(facts(), "SDD", today=TODAY)[0]
+        self.assertIn("# 시스템 형상항목의 구조설계", sdd)                                 # sdd-uml 4장 제목과 같다
+        self.assertIn("## 보기 통제 소프트웨어", sdd)                                      # CSCI 마다 5장 절
+        self.assertIn("| D-BGS-IEIR-001 |", sdd.replace("식별자 사례 | D-BGS", "| D-BGS"))
+        stub = ns.new_spec(facts(), "STD", today=TODAY)[0]                         # 종류 템플릿이 없으면 장 뼈대
         self.assertIn("> 이 문서의 식별자 부여 규칙", stub)
 
     def test_each_without_items_gives_slots(self):
@@ -140,7 +148,7 @@ class TestNewSpec(unittest.TestCase):
             blank = json.load(fh)
         ex = facts()
         words = {ex["project"][k] for k in ("title", "system", "system_code", "org")} | {"라마바", "가나다", "BCU"}
-        for t in ("SSS", "SRS", "HRS", "SUM"):
+        for t in ("SSS", "SRS", "HRS", "SUM", "ICD", "SDD"):
             text, left, _ = ns.new_spec(blank, t, today=TODAY)
             self.assertEqual(left, [], t)
             self.assertEqual(cs.check_text(text)["errors"], [], t)
@@ -149,7 +157,7 @@ class TestNewSpec(unittest.TestCase):
 
     def test_need_lines_do_not_repeat_the_writer_prefix(self):
         """doc-writer 가 '>' 줄 앞에 '※ 작성 필요:' 를 붙이므로 명세의 '>' 줄은 그 말로 시작하지 않는다(P-212 실측 — 겹쳐 찍힘)."""
-        for t in ("SSS", "SRS", "HRS", "SUM", "SDD"):
+        for t in ("SSS", "SRS", "HRS", "SUM", "SDD", "ICD", "STD"):
             text = ns.new_spec(facts(), t, today=TODAY)[0]
             self.assertEqual([ln for ln in text.split("\n") if ln.startswith("> 작성 필요")], [], t)
 

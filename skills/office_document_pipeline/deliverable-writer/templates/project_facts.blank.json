@@ -321,5 +321,26 @@
     ""
    ]
   }
- }
+ },
+ "csci": [
+  {
+   "name": "〈CSCI 이름〉",
+   "abbr": "〈CSCI 약어〉",
+   "eng": "〈CSCI 영문명〉"
+  }
+ ],
+ "cscs": [
+  {
+   "csci": "〈CSCI 약어〉",
+   "name": "〈CSC 이름〉",
+   "abbr": "〈CSC 약어〉",
+   "eng": "〈CSC 영문명〉"
+  }
+ ],
+ "external_systems": [
+  {
+   "name": "〈타 연동체계 이름〉",
+   "abbr": "〈구분자〉"
+  }
+ ]
 }

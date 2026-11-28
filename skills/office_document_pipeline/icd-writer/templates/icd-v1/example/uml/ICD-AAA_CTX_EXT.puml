@@ -1,0 +1,12 @@
+@startuml ICD-AAA_CTX_EXT
+!include icd_style.puml
+rectangle "AAA" as EQA {
+  rectangle "BBB" as C1
+  rectangle "DDD" as C2
+}
+rectangle "CCC\n(EEE)" as C3
+rectangle "XXX" as X4
+C1 -down-> C3 : IE-AAA-BBB-CCC-0000
+C3 -up-> C1 : IE-EEE-CCC-BBB-0010
+C2 -down-> X4 : IE-AAA-DDD-XXX-0020\nIE-AAA-DDD-XXX-0030
+@enduml

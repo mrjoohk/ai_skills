@@ -1,0 +1,14 @@
+@startuml IE-0000_STATE
+!include icd_style.puml
+[*] --> S0
+state "미연결" as S0
+state "준비\n(mode 0)" as S1
+state "운용\n(mode 1)" as S2
+state "오류" as SE
+S0 --> S1 : 상태 데이터(IE-0000) 수신
+S1 --> S2 : 운용 시작 [1 s 안]
+S1 --> SE : [1 s 초과]
+S2 --> SE : [5 주기 무수신]
+SE --> S0 : 재시작 명령
+S2 --> [*] : 종료 명령
+@enduml

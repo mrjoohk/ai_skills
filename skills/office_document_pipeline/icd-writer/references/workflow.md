@@ -2,8 +2,8 @@
 
 ## 0. 원칙
 
-- **규격은 프로젝트에 있다.** ICD 작성 규격(`output_docs/ICD/ICD_spec_v0.4.md` 등)·템플릿 명세·기준 대응표(번호)를 먼저 읽는다. 없으면
-  사용자에게 받는다. 이 스킬의 도구는 그 규격의 그림 규칙(F·G·L)·식별자 꼴(ID)을 검사한다.
+- **규격** — 이 스킬의 [ICD 작성 규격 v1.0](spec.md)이 기본이고, 과제 규격 파일이 있으면 그것이 먼저다. 기준 대응표(번호)·장비명·구분자는 과제 값이다 —
+  없으면 사용자에게 받는다. 이 스킬의 도구는 규격의 그림 규칙(F·G·L)·식별자 꼴(ID)을 검사한다.
 - **입력에 있는 것만 쓴다.** SDD·소스·합의 규격에 없는 값은 '확인 필요'(그림 주소는 '미확인'). 메시지·상태·전이를 지어내지 않는다.
   코드 수정은 제안하지 않는다.
 - **제출용 그림은 워커가 그린다**(사용자 PC — Windows 맑은 고딕·jar 내장 dot 2.44.1). 이 세션의 `--draft` 그림은 규칙 미리 보기일 뿐
@@ -15,7 +15,7 @@
 
 ```
 output_docs/ICD/<장비명>/
-  <장비명>_ICD_spec.md        내용 명세(템플릿 명세 output_docs/ICD/template/ICD_template_spec.md 를 복사)
+  <장비명>_ICD_spec.md        내용 명세(deliverable-writer new_spec --type ICD 로 시작, 또는 과제 템플릿 명세를 복사)
   uml/                        그림 원본(.puml) — icd_style.puml 은 도구가 배포본에서 복사한다
   img/                        그림(PNG·SVG) — 워커 icd 가 쓴다
   icd_render_report.json      그림 보고 — 워커 icd 가 쓴다

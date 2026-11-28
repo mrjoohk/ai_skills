@@ -177,5 +177,32 @@
    "term": "BGS",
    "desc": "Bogi System(보기 체계)"
   }
+ ],
+ "csci": [
+  {
+   "name": "보기 통제 소프트웨어",
+   "abbr": "BCS",
+   "eng": "Bogi Control Software"
+  }
+ ],
+ "cscs": [
+  {
+   "csci": "BCS",
+   "name": "명령 처리 CSC",
+   "abbr": "CMD",
+   "eng": "Command"
+  },
+  {
+   "csci": "BCS",
+   "name": "상태 송신 CSC",
+   "abbr": "STS",
+   "eng": "Status Sender"
+  }
+ ],
+ "external_systems": [
+  {
+   "name": "보기 연동 체계",
+   "abbr": "EXT"
+  }
  ]
 }

@@ -141,7 +141,13 @@ def expand_line(kind, arg, ctx, doc_type):
         ks = keys.split("|")
         if not val:
             return ["| %s |" % " | ".join([NEED] + [""] * (len(ks) - 1))]
-        return ["| %s |" % " | ".join(str(n) if k == "#" else cell(r.get(k)) for k in ks) for n, r in enumerate(val, 1)]
+        def one(k, n, r):                                  # # = 순번, =글자 = 그 글자 그대로(고정 칸)
+            if k == "#":
+                return str(n)
+            if k.startswith("="):
+                return cell(k[1:])
+            return cell(r.get(k))
+        return ["| %s |" % " | ".join(one(k, n, r) for k in ks) for n, r in enumerate(val, 1)]
     if not val:
         return [need("%s — project_facts.json 에 채운다" % path)]
     if kind == "list":
