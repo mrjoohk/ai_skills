@@ -32,6 +32,7 @@ Common working defaults · v4 · 2026-10-31
 
 - Use tools and skills available in the current environment; read only the references relevant to the task.
 - When a task requires direct interaction with a native desktop app, use `agent-desktop` if it is available and permitted by the runtime. If it is unavailable or cannot perform the required operation, use an authorized alternative when one is available.
+- When a task requires direct interaction with a web page, prefer ego lite via `ego-browser` when it is available and permitted by the runtime. Honor any browser or session specified by the user. If ego lite is unavailable or cannot use the required session, use another authorized browser.
 - Match verification to the change. Prefer a regression check for a reproducible bug; use content, link, schema or layout checks for documents as appropriate. Low-impact edits do not automatically need new tests or CI.
 - Run applicable required checks. Broaden or repeat them when changes, failures or unresolved concerns justify it.
 - Report what was actually run, observed, skipped or unavailable. Cite evidence for material measurements; a local check is not a CI result, and a simulation is not an application test.
