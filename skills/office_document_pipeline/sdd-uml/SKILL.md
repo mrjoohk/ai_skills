@@ -40,6 +40,7 @@ description: 소스코드·분석 문서(.md)에서 소프트웨어설계기술�
 6. **보고** — `.hwpx`, `sdd_uml_report.json` 의 `needs`(작성 필요), SDD 본문에 붙여 넣는 자리(작업 순서 3절), 제출물(규격 7절).
 7. **전체 실행 개념도(취합)** — 팀원 모델(각자 `startup`·`csc_links`·`interfaces` 를 채운 것)을 모아 `merge`(브리지 `sdd` `step: merge`) —
    SW 사이 선은 두 모델이 서로 적은 인터페이스(상대 `sw`·`port` 글자 같음)로 이어지고, 한쪽만 적은 것은 보고 `alone` 으로 팀에 돌린다(작업 순서 1-C).
+   CSCI 가 많으면 `--level csci`(CSCI 상자 + CSCI 쌍마다 묶은 선). CSCI 단위 액티비티·시퀀스는 모델 `csci_diagrams`(규격 W-2·W-3).
 
 끝 코드: 0 통과 · 1 규칙 위반·자동 고침 위험 · 2 모델·프로파일·사용법 · 3 환경(java·jar·dot·글꼴).
 

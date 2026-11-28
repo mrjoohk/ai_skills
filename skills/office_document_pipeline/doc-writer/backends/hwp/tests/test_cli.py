@@ -222,6 +222,38 @@ class TestWrite(CliBase):
         self.assertIn(("Open", "문서_out.hwpx", "HWPX", ""), self.fake.log)   # 저장본을 HWPX 로 다시 연다
 
 
+class TestPdf(CliBase):
+    """pdf(drmHWP P-166): 열람용 PDF 사본 — SaveAs 'PDF', 보호 원본이면 PDF 도 보호본이어야 한다."""
+
+    def test_protected_pdf_ok(self):
+        self.use(FakeHwp(hwpml=SYN_FULL_HWPML))
+        out = self.tmp / "사본.pdf"
+        self.assertEqual(self.main("pdf", self.src, "--out", out), 0)
+        self.assertEqual([e for e in self.fake.log if e[0] == "SaveAs"], [("SaveAs", "사본.pdf", "PDF")])
+        self.assertTrue(out.read_bytes().startswith(b"BMS DocuRay"))
+        self.assertEqual(self.src.read_bytes(), DRM)              # 원본 그대로
+
+    def test_plaintext_pdf_of_protected_source_is_code3(self):
+        self.use(FakeHwp(hwpml=SYN_FULL_HWPML, save_head=b"%PDF-1.7"))
+        self.assertEqual(self.main("pdf", self.src, "--out", self.tmp / "a.pdf"), 3)
+        self.assertIn("DRM 미적용", self.out)
+        self.assertIn("만든 파일:", self.out)                   # 남은 평문 파일을 알린다(브리지가 격리)
+
+    def test_plain_source_plain_pdf_ok_unknown_head_fails(self):
+        self.src.write_bytes(b"PK\x03\x04" + b"\x00" * 32)
+        self.use(FakeHwp(hwpml=SYN_FULL_HWPML, save_head=b"%PDF-1.7"))
+        self.assertEqual(self.main("pdf", self.src, "--out", self.tmp / "a.pdf"), 0)
+        self.use(FakeHwp(hwpml=SYN_FULL_HWPML, save_head=b"<html>"))
+        self.assertEqual(self.main("pdf", self.src, "--out", self.tmp / "b.pdf"), 1)
+
+    def test_existing_or_wrong_name_is_precondition(self):
+        self.use(FakeHwp(hwpml=SYN_FULL_HWPML))
+        (self.tmp / "a.pdf").write_bytes(b"x")
+        self.assertEqual(self.main("pdf", self.src, "--out", self.tmp / "a.pdf"), 2)
+        self.assertEqual(self.main("pdf", self.src, "--out", self.tmp / "a.hwpx"), 2)
+        self.assertNotIn("SaveAs", [e[0] for e in self.fake.log])
+
+
 class TestReviewFixes(CliBase):
     """P-016 당일 델타 검토(독립 검토자) 지적 사항의 회귀 시험. 번호는 검토 보고 번호."""
 

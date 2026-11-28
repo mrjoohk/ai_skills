@@ -49,8 +49,11 @@ python .claude/skills/office-drm-bridge/scripts/bridge_client.py submit --op icd
 | 한글 | `inspect`, `outline`, `tables`, `fields`, `search`, `verify` | `table`, `pattern`; verify의 `protection` |
 | 한글 | `fill`, `replace` | `map`, `out`, `protection`; replace의 `search_id` |
 | 한글 | `insert` | `spec`, `before`, `out`, `protection` |
+| 한글 | `merge` | `parts`, `out`, `protection` |
+| 한글 | `front` | `out`, `cover`(선택), `no_toc`(선택), `protection` |
 | 한글 | `figpack` | `out_dir`, `only`, `protection` |
 | 한글 | `images` | `out_dir` |
+| 한글 | `pdf` | `out`(선택 — 없으면 원본 옆 같은 이름 `.pdf`), `protection`, `plaintext` |
 | 내용 명세(.md) | `write` | `no_pictures`, `protection` (출력·템플릿·표 서식은 명세 json 머리) |
 | SDD 설계 모델(model.json) | `sdd` | `step`(all·doctor·merge), `profile`, `out`(명세 `<이름>_spec.md`), `relayout`, `models`·`merge_out`(merge) |
 | ICD 그림 원본 폴더(uml) | `icd` | `templates`, `profile` |
@@ -61,6 +64,8 @@ python .claude/skills/office-drm-bridge/scripts/bridge_client.py submit --op icd
 `protection` 기본은 `preserve`다. 평문 원본의 평문 결과는 허용한다. 보호 원본, `protect` 연산, `required` 요청은 보호 결과가 필수다. insert에 보호된 그림 출처가 있거나 write의 템플릿·그림이 보호본이면 결과도 보호가 필수다. 보호가 필요한 평문 결과와 검증 실패로 남은 저장본은 `bridge/quarantine/`으로 격리하고 실패로 보고한다. `figpack`에서 확인 실패 표지가 붙은 파일도 격리한다.
 
 `replace`는 같은 한글 문서에서 성공한 `search` 요청을 먼저 수행하고 그 id를 `search_id`로 지정한다. 검색 후 원본 해시가 달라졌거나 키가 선행 검색어와 다르면 거절한다.
+
+`pdf`는 한/글 문서(.hwpx·.hwp)를 열어 한/글의 PDF 저장으로 열람용 사본을 만든다 — 사용자가 결과를 보려고 한/글을 켜면 워커가 한/글을 쓸 수 없으므로, 한/글 결과를 만든 뒤 함께 요청한다. 출력은 `output_docs/`·`review_docs/` 아래 새 `.pdf`(기본은 원본 옆 같은 이름)이다. 보호 원본의 PDF 는 보호본(DocuRay 선두)이어야 하고 평문이면 격리하고 실패로 보고한다. 사용자가 평문 열람용 사본을 원하면 `plaintext: true` 로 요청한다 — 평문 PDF 를 `out` 에 남기고 결과에 `plaintext_outputs` 와 알림을 둔다(지우기·반출은 사용자가 판단). 한/글 호출 하나 1800초·요청 전체 3600초다.
 
 한글 편집은 `inspect`·`fields`로 확인한 필드가 있으면 `fill`, 자리표시 글자만 있으면 `search` 후 `replace`를 쓴다. `AllReplace`는 머리말·꼬리말·각주·메모·필드 값까지 바꿀 수 있으므로 검색 위치를 확인한다. 여러 줄 값은 `fill`을 쓴다. 검색어 안 쉼표는 `\,`, 역슬래시는 `\\`로 이스케이프한다.
 
@@ -108,11 +113,19 @@ python .claude/skills/office-drm-bridge/scripts/bridge_client.py submit --op icd
 - 출력은 평문 그림이다. 기본은 `bridge/quarantine/<id>_render/`(24시간 뒤 자동 삭제, `purge`로 바로 삭제). 보관이 현재 프로젝트 취급 범위에서 허용될 때만 `out_dir`(`output_docs/`·`review_docs/` 아래 새 폴더)를 준다. 목록 `render.json`은 번호·파일·크기·해시만 담는다(문서 글자 없음).
 - 결과에 `plaintext_outputs: true`가 붙는다. 그림을 보고 분석한 뒤 `purge`한다. 워커 실행 전 사용자 화면의 PowerPoint 창은 닫아 둔다(열려 있으면 거부).
 
+### merge — 통합본의 절을 부분 문서로 바꾸기
+
+`path`는 통합본(.hwpx), `parts`는 `output_docs/`·`review_docs/` 아래 부분 목록 `.json` — `{"parts": [{"file": 부분 문서 .hwpx, "start": {"text", "level"}, "end": {"text", "level"} | null, "page_before": bool}]}`. 부분 문서는 `write`로 따로 쓴 문서(표지·목차 + 감싸는 제목 + 본문 + 꼬리 제목 = 다음 절 첫 제목)이고, 도구(`doc-writer/runtime/merge_doc.py`)가 통합본의 [start, end) 범위를 지우고 부분 문서를 끼워 넣은 뒤 start 제목 앞·꼬리 제목부터를 버린다. 범위 경계 문단 스타일을 되돌리고 부분 문서의 '새 번호로 시작'을 지운다. 루트 문단 전체·표 칸 글자가 기대(범위마다 부분 내용으로 바꾼 것)와 같고, 캡션 번호가 차례이고, 새 번호 조판 수·머리말·꼬리말·스타일 정의가 그대로일 때만 새 파일로 저장한다(보고는 quarantine `<id>_merge_report.md`). 실측: 755쪽 통합본에 부분 하나 78초(drmHWP P-168). 부분 목록의 `cover_picture`·`revision`(앞부분 고치기)은 `write` 머리와 같고, 표지 그림 경로는 저장소 안·`bridge/`·`.git` 밖의 있는 그림만 받는다(`write`도 같음).
+
+### front — 이미 쓴 문서의 표지 그림·목차 채우기
+
+`path`는 이미 쓴 문서(.hwpx — `write` 결과, 끼워 넣거나 사용자가 손본 문서), `out`은 `output_docs/`·`review_docs/` 아래 새 `.hwpx`다. 도구(`doc-writer/runtime/front_doc.py`, drmHWP P-132)가 공통 템플릿 앞부분의 목차·표목차·그림목차를 한/글 '차례 만들기'로 새로 채운다(다시 돌리면 새로 고침). `cover`(저장소 안·`bridge/` 밖 .hwpx)를 주면 그 문서 앞부분 첫 1×1 그림 표를 표지 자리로 통째로 옮기고, `no_toc: true`는 표지만 한다(`cover` 필수). 본문 글자·캡션·머리말·꼬리말·스타일 정의·본문 첫 쪽이 그대로이고 목차 항목이 본문 제목·캡션과 같을 때만 저장한다(보고는 quarantine `<id>_front_report.md`). 보호 원본이나 보호된 표지 출처면 결과도 보호가 필수다. `write`는 목차를 채우지 않으므로 `write` → `front` → `pdf` 차례로 요청한다.
+
 ### insert·figpack
 
 `insert`의 `spec`은 `output_docs/`·`review_docs/` 아래 UTF-8 `.md`다. 브리지는 명세의 `![캡션](hwpx:출처.hwpx#1 "80x40")`와 `![캡션](reference/그림.png "80x40")`를 검사한다. 출처 문서는 `.hwpx`·`.hwp`, 그림 파일은 `.png`·`.jpg`·`.jpeg`·`.bmp`·`.gif`만 허용하며, 모두 프로젝트 안에 실제로 존재하고 `.git/`·`bridge/` 밖이어야 한다. 크기는 선택 사항이며 소수점은 점을 쓴다. 검사한 명세 사본을 도구에 넘기고 결과에 `spec_sha256`을 남긴다. 번들 `insert_doc.py`는 문서 출처 그림(`hwpx:`)과 그림 파일을 모두 넣는다. 경로 검사 통과를 실제 앱 검증으로 보고하지 않는다.
 
-`insert`·`figpack`·`write`·`sdd`·`icd`는 [작성 도구 지문](references/deployment.md)이 설치된 도구와 일치하고(스킬별 — doc-writer 는 작성기·HWP backend, sdd-uml 은 작성기·PlantUML backend, icd-writer 는 ICD 도구와 그 엔진 sdd-uml), 스킬이 이 프로젝트(브리지 루트)에 설치돼 있을 때만 실행된다.
+`insert`·`figpack`·`write`·`merge`·`front`·`sdd`·`icd`는 [작성 도구 지문](references/deployment.md)이 설치된 도구와 일치하고(스킬별 — doc-writer 는 작성기·HWP backend, sdd-uml 은 작성기·PlantUML backend, icd-writer 는 ICD 도구와 그 엔진 sdd-uml), 스킬이 이 프로젝트(브리지 루트)에 설치돼 있을 때만 실행된다.
 
 읽기 결과와 내용이 든 보고서는 `bridge/quarantine/`의 평문이다. `images`는 지정한 새 출력 폴더에 평문 그림과 목록을 만든다. 현재 프로젝트의 보관·취급 범위에 맞게 사용하고 요청별 임시 결과는 `purge` 또는 워커의 보존 기간으로 정리한다. outbox JSON은 상태·경로·건수·해시를 담으며 문서 본문을 담지 않는다.
 

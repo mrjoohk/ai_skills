@@ -10,6 +10,7 @@
     python hwpx_drm.py replace  <파일> --map 바꿀말.json [--out 파일 | --overwrite] [--force]
     python hwpx_drm.py verify   <파일>
     python hwpx_drm.py images   <파일> --out-dir <새 폴더> [--json]   (문서에 포함된 그림을 평문 파일로 — D-062)
+    python hwpx_drm.py pdf      <파일> --out <새 파일>.pdf [--json]   (한/글 '다른 이름으로 저장' PDF — 열람용 사본)
 공통: --timeout 180  --allow-running  --md-dir hwpx_md  --log 기록.md
 
 읽기 명령은 결과를 항상 <md-dir>/<파일이름>.<명령>.md 로 남긴다(D-012, DRM 미보호 평문 고지 포함).
@@ -85,6 +86,11 @@ def build_parser():
     p = sub.add_parser("images", parents=[common])
     p.add_argument("--out-dir", required=True, help="그림을 쓸 새 폴더(이미 있으면 거절) — 평문 그림·목록(images.md·json)")
     p.add_argument("--json", action="store_true", help="결과 JSON 을 표준출력으로")
+    p = sub.add_parser("pdf", parents=[common])
+    p.add_argument("--out", required=True, help="새 PDF 파일(이미 있으면 거절) — 보호 원본이면 결과도 보호본이어야 한다")
+    p.add_argument("--allow-plaintext", action="store_true",
+                   help="보호 원본이어도 평문 PDF 를 남긴다(사용자 지시 — 열람용 사본, 지우기는 사용자가 판단, drmHWP P-174)")
+    p.add_argument("--json", action="store_true", help="결과 JSON 을 표준출력으로")
     return ap
 
 
@@ -107,6 +113,8 @@ def run(args, sess):
 
         if args.cmd == "images":
             return run_images(args, s)
+        if args.cmd == "pdf":
+            return run_pdf(args, s)
         s.open(args.file)
         if args.cmd in READ_CMDS:
             m = s.model()
@@ -123,6 +131,8 @@ def run(args, sess):
                     st["footnotes"], len(fields["input"])))
                 if m["coverage_mismatch"]:
                     say("경고: 파싱 누락 의심 %s" % m["coverage_mismatch"])
+                if fields.get("com_errors"):
+                    say("경고: 한/글 필드 목록(GetFieldList) 조회 실패 %s — 필드는 문서 모델 값만" % sorted(fields["com_errors"]))
             elif args.cmd == "outline":
                 items = hp.outline(m)
                 lines = rm.head(m, "outline", extra) + rm.outline_lines(m)
@@ -222,6 +232,39 @@ def run_images(args, s):
     got = sum(1 for b in blobs if b is not None)
     say("그림 %d개 · 꺼냄 %d · 건너뜀 %d" % (len(recs), got, len(recs) - got))
     return (1 if recs and not got else 0), {"images": recs}, made
+
+
+def run_pdf(args, s):
+    """문서를 한/글로 열어 PDF 로 저장한다(SaveAs 'PDF' — 한/글을 띄우지 않고 보는 열람용 사본).
+    보호 원본(또는 --protection required)이면 PDF 도 보호본(DocuRay 선두)이어야 한다 — 아니면 종료코드 3(평문, 반출 금지).
+    --allow-plaintext 면 평문 PDF(%PDF- 선두)도 성공으로 남기고 기록에 plaintext_allowed 를 둔다(사용자 지시, P-174)."""
+    out = Path(args.out).resolve()
+    if out.suffix.lower() != ".pdf":
+        raise hs.PreconditionError("출력은 .pdf 이름이어야 한다: %s" % out.name)
+    if out.exists():
+        raise hs.PreconditionError("출력 파일이 이미 있다 — 덮어쓰지 않는다: %s" % out)
+    src = Path(args.file)
+    required = args.protection == "required" or hs.head_kind(src) == "DOCURAY"
+    s.open(args.file)
+    pages = s.page_count()
+    ok = bool(s.s.call("SaveAs", s.hwp.SaveAs, str(out), "PDF", ""))
+    if not ok or not out.exists():
+        raise api.SaveFailed("PDF 저장 실패 (반환 %s, 파일 %s): %s" % (ok, out.exists(), out), {"out": str(out)} if out.exists() else None)
+    head = hs.head_kind(out)
+    with open(out, "rb") as f:
+        plain_pdf = f.read(5) == b"%PDF-"
+    rec = {"out": str(out), "head": "PLAIN_PDF" if plain_pdf else head, "protected": head == "DOCURAY",
+           "protection_required": required, "pages": pages, "timing": s.timing}
+    say("PDF %s · 선두 %s · 쪽 %s" % (out, rec["head"], pages))
+    if required and not rec["protected"] and plain_pdf and getattr(args, "allow_plaintext", False):
+        rec["plaintext_allowed"] = True
+        say("평문 PDF — 사용자 허용(--allow-plaintext): 열람용 사본, 지우기는 사용자가 판단한다")
+        return 0, {"pdf": rec}, [str(out)]
+    if required and not rec["protected"]:
+        raise api.PlaintextSaved("PDF 가 DRM 미적용(%s): %s - 반출 금지, 보안 정책에 따라 처리한다" % (rec["head"], out), rec)
+    if not rec["protected"] and not plain_pdf:
+        raise api.SaveFailed("PDF 저장 형식을 확인할 수 없다: %s" % head, rec)
+    return 0, {"pdf": rec}, [str(out)]
 
 
 def write_log(path, args, code, result, made, started, calls):

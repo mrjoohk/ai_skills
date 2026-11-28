@@ -711,6 +711,32 @@ class TestReviewLayout(unittest.TestCase):
             su.overlaps, su.fig_size = real_ov, real_fs
             w.close()
 
+    def test_layout_escalates_on_small_font(self):               # P-175 — 겹침 없이 넓게 퍼져 G-4 미달이면 왼→오 배치도 시도
+        w = Work()
+        real_ov, real_fs = su.overlaps, su.fig_size
+
+        def ov(svg_path, kind, margin=3.0):
+            return [] if kind == "CLS_DETAIL" else real_ov(svg_path, kind, margin)
+
+        def fs(png, svg):
+            w_, h_, pt = real_fs(png, svg)
+            if Path(svg).stem == "D-MHS-CII_CLS_DETAIL":
+                return w_, h_, (9.0 if "left to right" in Path(svg).with_suffix(".puml").read_text(encoding="utf-8") else 4.0)
+            return w_, h_, pt
+        su.overlaps, su.fig_size = ov, fs
+        try:
+            run("gen", w.model)
+            rep = {}
+            su.cmd_render(w.m(), rep)
+            r = rep["render"]["D-MHS-CII_CLS_DETAIL"]
+            self.assertEqual(r.get("layout"), {"linetype": "polyline", "direction": "left-right"}, r)
+            self.assertNotIn("too_small", r)
+            lay = json.loads((w.dir / "uml" / "layout.json").read_text(encoding="utf-8"))
+            self.assertEqual(lay["D-MHS-CII_CLS_DETAIL"]["direction"], "left-right")
+        finally:
+            su.overlaps, su.fig_size = real_ov, real_fs
+            w.close()
+
     def test_render_needs_font_off_windows(self):
         if sys.platform.startswith("win"):
             self.skipTest("Windows")
@@ -1186,6 +1212,221 @@ class TestSwFigures(unittest.TestCase):
                 self.assertIn(rc, (0, 1))
             with self.assertRaises(su.ModelError):
                 su.cmd_merge([w.model, w.model], w.root / "output_docs" / "x", {})
+        finally:
+            w.close()
+
+
+CSCI_ACT_OK = """@startuml D-MHS_ACT
+!include sdd_style.puml
+|유인헬기 비행모의 CSC|
+start
+:운용 명령 수신;
+|CLS IO 연동 CSC|
+:조종 위치 수신;
+|시험운용 통제 시스템|
+:상태 전시;
+stop
+@enduml
+"""
+
+CSCI_SEQ_OK = """@startuml D-MHS_SEQ
+!include sdd_style.puml
+autonumber
+participant "시험운용 통제 시스템" as T <<외부 SW>>
+participant "유인헬기 비행모의 CSC" as H <<CSC>>
+participant "CLS IO 연동 CSC" as C <<CSC>>
+T -> H : 실행 명령
+H -> C : 주기 구동
+@enduml
+"""
+
+
+def csci_mutate(d):
+    sw_mutate(d)
+    d["csci_diagrams"] = ["act", "seq"]
+    d["csci_text"].update({"act": "액티비티 설명.", "seq": "시퀀스 설명."})
+
+
+class TestCsciHand(unittest.TestCase):
+    """CSCI 단위 손 그림 D-<CSCI>_ACT·_SEQ(모델 csci_diagrams) — P-172."""
+
+    def test_model_keys(self):
+        for bad in (["cls"], ["act", "act"], "act"):
+            w = Work(lambda d, b=bad: (sw_mutate(d), d.__setitem__("csci_diagrams", b)))
+            try:
+                with self.assertRaises(su.ModelError):
+                    w.m()
+            finally:
+                w.close()
+        w = Work(lambda d: (sw_mutate(d), d["csci_text"].__setitem__("cls", "x")))
+        try:
+            with self.assertRaises(su.ModelError):
+                w.m()
+        finally:
+            w.close()
+
+    def test_expected_needs_lint_check(self):
+        w = Work(csci_mutate)
+        try:
+            m = w.m()
+            exp = {s: k for s, k, *_ in su.expected_files(m)}
+            self.assertEqual(exp["D-MHS_ACT"], "CSCI_ACT")
+            self.assertEqual(exp["D-MHS_SEQ"], "CSCI_SEQ")
+            rep = {}
+            su.cmd_gen(m, rep)
+            self.assertEqual(su.cmd_lint(m, rep), 0)
+            self.assertTrue(any(x.startswith("D-MHS_ACT: CSCI_ACT 원본 없음") for x in rep["needs"]), rep["needs"])
+            w.puml("D-MHS_ACT.puml").write_text(CSCI_ACT_OK, encoding="utf-8")
+            w.puml("D-MHS_SEQ.puml").write_text(CSCI_SEQ_OK, encoding="utf-8")
+            rep = {}
+            self.assertEqual(su.cmd_lint(m, rep), 0, rep["lint"])
+            self.assertFalse(any("D-MHS_ACT" in x or "D-MHS_SEQ" in x for x in rep["needs"]))
+            rep = {}
+            self.assertEqual(su.cmd_check(m, rep), 0, rep["check"])
+            self.assertFalse(any("csci_text.act" in x for x in rep["needs"]))
+            # 첫 레인이 CSC 가 아니면 A-6, CSC 아닌 레인이 시퀀스 상대에 없으면 R-4, 모르는 <<CSC>>·<<외부 SW>> 는 R-7
+            w.puml("D-MHS_ACT.puml").write_text(CSCI_ACT_OK.replace("|유인헬기 비행모의 CSC|\nstart", "|임무 컴퓨터|\nstart"),
+                                                encoding="utf-8")
+            rep = {}
+            self.assertEqual(su.cmd_lint(m, rep), 1)
+            self.assertIn("A-6", [r for r, _ in rep["lint"]["D-MHS_ACT"]])
+            rep = {}
+            su.cmd_check(m, rep)
+            self.assertIn("R-4", [r for r, _ in rep["check"]])
+            w.puml("D-MHS_SEQ.puml").write_text(CSCI_SEQ_OK.replace('"CLS IO 연동 CSC" as C <<CSC>>', '"없는 CSC" as C <<CSC>>')
+                                                .replace('"시험운용 통제 시스템" as T', '"모르는 SW" as T'), encoding="utf-8")
+            rep = {}
+            su.cmd_check(m, rep)
+            self.assertEqual(sorted(r for r, _ in rep["check"] if r == "R-7"), ["R-7", "R-7"], rep["check"])
+        finally:
+            w.close()
+
+    def test_lane_required_and_text_needs(self):
+        w = Work(lambda d: (csci_mutate(d), d["csci_text"].pop("seq")))
+        try:
+            m = w.m()
+            w.puml("D-MHS_ACT.puml").parent.mkdir(exist_ok=True)
+            w.puml("D-MHS_ACT.puml").write_text("@startuml D-MHS_ACT\n!include sdd_style.puml\nstart\n:가;\nstop\n@enduml\n",
+                                                encoding="utf-8")
+            rep = {}
+            su.cmd_gen(m, rep)
+            su.cmd_lint(m, rep)
+            self.assertIn("A-6", [r for r, _ in rep["lint"]["D-MHS_ACT"]])
+            rep = {}
+            su.cmd_check(m, rep)
+            self.assertTrue(any("csci_text.seq" in x for x in rep["needs"]), rep["needs"])
+        finally:
+            w.close()
+
+    def test_partitions(self):
+        w = Work(csci_mutate)
+        try:
+            m = w.m()
+            rep = {}
+            su.cmd_gen(m, rep)
+            ok = ('@startuml D-MHS_ACT\n!include sdd_style.puml\nstart\npartition "유인헬기 비행모의 CSC" {\n  :운용 명령 수신;\n}\n'
+                  'partition "CLS IO 연동 CSC" {\n  :조종 위치 수신;\n}\nstop\n@enduml\n')
+            w.puml("D-MHS_ACT.puml").write_text(ok, encoding="utf-8")
+            w.puml("D-MHS_SEQ.puml").write_text(CSCI_SEQ_OK, encoding="utf-8")
+            rep = {}
+            self.assertEqual(su.cmd_lint(m, rep), 0, rep["lint"])
+            w.puml("D-MHS_ACT.puml").write_text(ok.replace('"CLS IO 연동 CSC"', '"없는 CSC"'), encoding="utf-8")
+            rep = {}
+            self.assertEqual(su.cmd_lint(m, rep), 1)
+            self.assertIn("A-6", [r for r, _ in rep["lint"]["D-MHS_ACT"]])
+            seq = CSCI_SEQ_OK.replace('participant "시험운용 통제 시스템" as T <<외부 SW>>\n', "").replace("T -> H", "[->> H")
+            w.puml("D-MHS_SEQ.puml").write_text(seq.replace('"유인헬기 비행모의 CSC"', '"유인헬기\\n비행모의 CSC"'), encoding="utf-8")
+            rep = {}
+            self.assertEqual(su.cmd_check(m, rep), 0, rep["check"])   # 경계 화살표·줄 나눈 이름
+        finally:
+            w.close()
+
+    def test_build_places_csci_figures(self):
+        w = Work(csci_mutate)
+        try:
+            out = w.dir / "MHS_SDD45_spec.md"
+            self.assertEqual(run("build", w.model, "--out", str(out)), 0)
+            L = out.read_text(encoding="utf-8").splitlines()
+            j = L.index("#### 유인헬기 시뮬레이터 스케줄링 및 운용 SW")
+            self.assertEqual(L[j + 2], "구성 설명.")
+            self.assertTrue(L[j + 3].startswith("![유인헬기 시뮬레이터 스케줄링 및 운용 SW 액티비티 다이어그램](output_docs/SDD/MHS/img/D-MHS_ACT.png"))
+            self.assertEqual(L[j + 4], "액티비티 설명.")
+            self.assertTrue(L[j + 5].startswith("![유인헬기 시뮬레이터 스케줄링 및 운용 SW 시퀀스 다이어그램](output_docs/SDD/MHS/img/D-MHS_SEQ.png"))
+            self.assertEqual(L[j + 6], "시퀀스 설명.")
+        finally:
+            w.close()
+
+    def test_merge_csci_level_text(self):
+        w = Work(sw_mutate)
+        try:
+            od = w.root / "output_docs" / "SDD" / "OIG"
+            od.mkdir(parents=True)
+            d = {"schema": "sdd-uml/1", "csci": {"name": "전방영상 생성 SW", "abbr": "OIG"}, "sources": [],
+                 "cscs": [{"name": "유인헬기 비행 상태 연동", "abbr": "HSI", "csus": [{"id": "D-OIG-HSI-SFR-001", "name": "수신"}]}],
+                 "external_sw": [{"id": "MHS", "name": "스케줄링"}],
+                 "startup": {"power": "전방영상 컴퓨터 전원 인가", "csc": "HSI", "label": "구동 명령"},
+                 "interfaces": [{"sw": "MHS", "csc": "HSI", "dir": "in", "port": "UDP 40101", "data": "비행 상태"}]}
+            (od / "model.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+            models = [su.Model(w.model), su.Model(od / "model.json")]
+            text, pairs, alone = su.gen_merge_csci(models, {"linetype": "polyline", "power": "inbox"})
+            self.assertEqual(len(pairs), 1)
+            self.assertNotIn("as PWR", text)                                  # inbox: 전원은 상자 안 글
+            self.assertIn("호스트 컴퓨터 전원 인가\n→ systemd 기동", text)
+            self.assertIn("유인헬기 비행모의 CSC", text)
+            self.assertIn("F_MHS --> F_OIG : 비행 상태", text)                # CSCI 쌍마다 한 선
+            self.assertTrue(any(x.startswith("F_MHS <--> X_CLIO") for x in text.splitlines()))
+            t2, _, _ = su.gen_merge_csci(models, {"linetype": "polyline", "cscs": False})
+            self.assertIn("PWR --> P_MHS", t2)                                # chain(기본): 전원 상자·선
+            self.assertNotIn("유인헬기 비행모의 CSC", t2)                      # cscs false: CSC 목록 없음
+            self.assertEqual(su._join_data(["모의 객체 위치·자세·상태", "임무 계획", "임무 계획"], 12),
+                             "모의 객체\\n위치·자세·상태·\\n임무 계획")
+        finally:
+            w.close()
+
+    def test_merge_grid_layout(self):
+        w = Work(sw_mutate)
+        try:
+            od = w.root / "output_docs" / "SDD" / "OIG"
+            od.mkdir(parents=True)
+            d = {"schema": "sdd-uml/1", "csci": {"name": "전방영상 생성 SW", "abbr": "OIG"}, "sources": [],
+                 "cscs": [{"name": "유인헬기 비행 상태 연동", "abbr": "HSI", "csus": [{"id": "D-OIG-HSI-SFR-001", "name": "수신"}]}],
+                 "external_sw": [{"id": "MHS", "name": "스케줄링"}],
+                 "startup": {"power": "전방영상 컴퓨터 전원 인가", "csc": "HSI", "label": "구동 명령"},
+                 "interfaces": [{"sw": "MHS", "csc": "HSI", "dir": "in", "port": "UDP 40101", "data": "비행 상태"}]}
+            (od / "model.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+            models = [su.Model(w.model), su.Model(od / "model.json")]
+            lay = {"linetype": "ortho", "grid": [["TCS", "MHS", "OIG"], ["CLIO"]], "labels": False}
+            text, pairs, alone = su.gen_merge_grid(models, lay)
+            L = text.splitlines()
+            self.assertIn('rectangle "유인헬기 시뮬레이터 스케줄링 및 운용\\nSW (MHS)" as F_MHS #A0A0A0 {', L)
+            self.assertIn("  P_MHS -> C_MHS", L)
+            self.assertIn("X_TCS -[hidden]right- P_MHS", L)                   # 격자: 같은 행 → 오른쪽, 열 → 아래
+            self.assertIn("X_TCS -[hidden]down- X_CLIO", L)
+            self.assertIn("F_MHS -[norank]-> F_OIG", L)                        # 인터페이스 선은 배치에 끼지 않고, 글 없음
+            edges = su.merge_edges(models)[0]
+            self.assertEqual([(e["a"], e["b"]) for e in edges][0], ("MHS", "OIG"))
+            self.assertEqual(edges[0]["items"], [("비행 상태", "UDP 40101")])
+            with self.assertRaises(su.ModelError):                            # 격자에 빠진 SW
+                su.gen_merge_grid(models, {"grid": [["MHS", "OIG"]]})
+            t2, _, _ = su.gen_merge_grid(models, dict(lay, labels=True))
+            self.assertIn("F_MHS -[norank]-> F_OIG : 비행 상태", t2)
+        finally:
+            w.close()
+
+    @unittest.skipUnless(have_java(), "java·PlantUML jar 없음")
+    def test_render(self):
+        w = Work(csci_mutate)
+        try:
+            m = w.m()
+            rep = {}
+            su.cmd_gen(m, rep)
+            w.puml("D-MHS_ACT.puml").write_text(CSCI_ACT_OK, encoding="utf-8")
+            w.puml("D-MHS_SEQ.puml").write_text(CSCI_SEQ_OK, encoding="utf-8")
+            rep = {}
+            su.cmd_render(m, rep)
+            self.assertEqual(rep["render"]["D-MHS_ACT"]["kind"], "CSCI_ACT")
+            self.assertNotIn("error", rep["render"]["D-MHS_SEQ"])
+            self.assertTrue((w.dir / "img" / "D-MHS_SEQ.png").is_file())
         finally:
             w.close()
 

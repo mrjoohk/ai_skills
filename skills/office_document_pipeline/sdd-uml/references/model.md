@@ -71,7 +71,8 @@ output_docs/SDD/<CSCI약어>/
 | `csc_links[]` | `{"from", "to", "label", "both", "data"}` — CSC 간 연동(호출·구동·명령, `label` = 무엇\n주기·방식, 줄바꿈 가능). `both` 양방향, `data` 자료만 오감(공유메모리 등 — SW 구성 그림에만) | from·to = 서로 다른 CSC 약어 |
 | `interfaces[]` | `{"sw", "csc", "dir", "port", "data", "rate"}` — 다른 SW 와의 인터페이스: 상대 SW 식별자, 이 CSCI 쪽 CSC, `in`(받음)·`out`(보냄)·`both`, `port`(예 `UDP 40101` — **상대 모델과 같은 글자**로 적어야 취합 때 짝이 된다), 자료, 주기 | sw = 프로파일 `sw_ids` 또는 `external_sw`, 이 CSCI 가 아님 |
 | `external_sw[]` | `{"id", "name"}` — 프로파일 `sw_ids` 에 없는 과제 밖 장치·SW(예 `CLIO`·`FLIGHTLAB`) | id 영문 대문자·숫자·_ · 겹치지 않음 |
-| `csci_text` | `{"struct", "exec"}` — SW 구성·실행 개념도 아래 설명 문단 | 빈 칸은 작성 필요 |
+| `csci_diagrams` | `["act", "seq"]` 중 고른 목록 — CSCI 단위 손 그림 `uml/D-<CSCI>_ACT.puml`(CSC 사이 액티비티)·`D-<CSCI>_SEQ.puml`(CSC·다른 SW 사이 시퀀스)을 기대한다(없으면 작성 필요). build 는 SW 구성 그림 뒤에 넣는다(P-172) | 겹치지 않음 |
+| `csci_text` | `{"struct", "exec", "act", "seq"}` — SW 구성·실행 개념도·CSCI 액티비티·시퀀스 아래 설명 문단 | 빈 칸은 작성 필요 |
 | (`uml/layout.json`) | `render` 가 고른 클래스 그림 배치(`linetype`·`direction`) — 모델 밖 파일, 손대지 않는다(다시 고르려면 `render --relayout`) | |
 
 - 글자 제한: 이름(CSCI·CSC·CSU)에는 `[ ] | { } #`·줄바꿈을 쓰지 않는다(제목·캡션 문법). 어느 글자 값에도 `{{`·`}}` 를 쓰지 않는다(작성기의 키·인용 문법).

@@ -178,7 +178,15 @@ class HwpxSession:
     def fields(self):
         """UF-05: 문서 모델의 필드 + 한/글 GetFieldList(셀 1·누름틀 2·글상자 8) 대조."""
         m = self.model()
-        com = {kind: self.field_names(opt) for kind, opt in (("cell", 1), ("clickhere", 2), ("textbox", 8))}
+        com, com_errors = {}, {}
+        for kind, opt in (("cell", 1), ("clickhere", 2), ("textbox", 8)):
+            try:
+                com[kind] = self.field_names(opt)
+            except hs.TimeoutKilled:
+                raise
+            except Exception as e:                                 # pywin32 com_error — 큰 문서에서 GetFieldList 가 서버 예외를
+                com[kind] = []                                     # 낸다(drmHWP P-171 TCS SDD .hwp·.hwpx) — 판독은 모델로 계속한다
+                com_errors[kind] = "%s: %s" % (type(e).__name__, str(e)[:160])
         rows = {}
         for f in m["fields"]:
             key = (f["name"], f["kind"])
@@ -199,7 +207,7 @@ class HwpxSession:
                     rows[(n, kind)]["com_count"] = names.count(n)
         inputs = [r for r in rows.values() if r["kind"] in ("clickhere", "cell")]
         others = [r for r in rows.values() if r["kind"] not in ("clickhere", "cell")]
-        return {"input": inputs + com_only, "other": others, "memos": len(m["memos"]), "com": com}
+        return {"input": inputs + com_only, "other": others, "memos": len(m["memos"]), "com": com, "com_errors": com_errors}
 
     # -------------------------------------------------------------- 쓰기
 

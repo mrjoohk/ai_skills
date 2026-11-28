@@ -42,7 +42,8 @@
                              바꾼다(KeyIndicator·CurrentPrintPage), 바꾼 뒤 쪽이 밀린 제목은 경고, 못 읽으면 저장 거절)
   표 칸 앞 [[h]]·[[b]]·[[t]]·[[c]]·[[n]] → 칸 등급(P-113): h 회색 배경 + th, b 굵게(td), t th(배경 없음), c 본문 가운데(06),
                              n 도움말 — 등급이 하나라도 있는 표는 칸 너비가 모두 같은 격자 표(합친 칸으로 칸 나눔), 첫 열 배경
-                             ·제목 셀 없음. 쓴 뒤 배경·스타일·굵게 대조(표 서식 — 경고)
+                             없음. 제목 셀은 '|---|' 제목 줄이 모두 h·t 일 때 그 줄만(머리 줄 반복 — layout table_header_row·
+                             표 서식의 제목 셀 값대로), 그 밖에는 없음. 쓴 뒤 배경·스타일·굵게·제목 셀 대조(표 서식 — 경고)
   {{글자:…}}                 → 그 글자 그대로, 검사 밖 — 다른 문서의 절 번호('{{글자:체계사양서 1.1 적용범위}}')처럼 이 문서 절과
                              번호·제목이 같은 글자 인용, 보통 글('{{글자:1.2 초}}'). 바로 뒤 단계('{{글자:…}}의 2)~5)')도 보지 않는다
   제목·캡션 안에는 {{…}} 인용을 쓰지 않는다(명세 오류 — 번호로 바꾸지 않는 자리)
@@ -64,6 +65,13 @@ json 머리(P-037, D-036):
                                 한/글 기본 그대로(P-045, fit_plan)
                                 칸 안 여백 위·아래는 모든 표에서 칸 글자 크기의 절반(P-048, ts.pad_margin) — 왼·오는 참고 표 값
                                 (서식 계획이 없는 표는 한/글 기본)
+  figure_frame {"margin_lr": mm, "fit_width": mm, "caption_full": true} → 본문 캡션 달린 그림마다 개체 속성 바깥 여백 왼·오
+                                (0~60 mm — fit_width 를 주면 그림 폭 + 여백이 그 폭을 넘지 않게 줄임)와 캡션 '여백 부분까지 너비
+                                확대'(P-174 — frame_pictures, 쓴 뒤 HWPML 대조 frame_check, 다르면 저장 안 함)
+  cover_picture {"file": 그림, "size": [mm, mm]} → 앞부분 첫 표(1×1 표지 그림 칸, 비어 있어야)에 그림·가운데(P-175 — front_edit)
+  revision {"title": "제·개정 이력서", "rows": [[일자, 버전, 개정내용, 관련근거], …]} → 그 제목 뒤 표의 제목 줄 아래를 rows 로
+                                채우고 남은 줄은 비운다(줄 수 ≤ 표 줄 − 1, 칸 스타일 = 그 열 첫 데이터 줄 칸). keys·front 바꾸기 뒤에
+                                쓰므로 이력서 칸의 키·양식 글자도 덮는다. 쓴 뒤 칸 글자·스타일·표지 그림 크기·정렬 대조(front_edit)
   layout {이름: true|false}  → 쪽 배치(P-066·P-068 실측). 없으면 profile(명세에 없으면 템플릿 해시가 같은 설치 프로파일)의
                                 layout, 그것도 없으면 모두 꺼짐(예전 동작). section_gap: 내용이 있는 절 뒤 다음 제목 앞 빈 줄 ·
                                 table_float: 표 글자처럼 끔·자리 차지·가운데·셀 단위로 나눔·제목 줄 반복 · table_header_row: 1행
@@ -105,6 +113,7 @@ import hwpx_api as api          # noqa: E402
 import render_md as rm          # noqa: E402
 import table_style as ts        # noqa: E402
 import template_profiles as profiles
+import front_edit as fe          # noqa: E402
 
 KEY_RX = re.compile(r"\{\{[^{}]+\}\}")
 TOP = re.compile(r"^s(\d+)\.p(\d+)$")
@@ -203,6 +212,11 @@ def parse_spec(text):
             raise SpecError("명세 json 의 %s 는 경로 글자여야 한다: %r" % (k, meta[k]))
     if meta.get("protection", "preserve") not in ("preserve", "required"):
         raise SpecError("protection must be preserve or required")
+    check_frame(meta.get("figure_frame"), "명세 json 의 figure_frame")
+    try:                                                        # 표지 그림·이력서 줄(P-175) — 꼴만(자리는 템플릿을 연 뒤)
+        fe.check(meta, "명세 json")
+    except fe.SpecError as e:
+        raise SpecError(str(e))
     for k in ("keys", "styles"):
         if not isinstance(meta.get(k) or {}, dict):
             raise SpecError("명세 json 의 %s 는 {이름: 값} 이어야 한다" % k)
@@ -1046,6 +1060,185 @@ def append_picture(s, idx, style, path, size, new=True, clean=True, caption=None
     return extra, info
 
 
+# ------------------------------------------------------------------ 그림 틀(P-174): 개체 속성 바깥 여백 왼·오 + 캡션 '여백 부분까지 너비 확대'
+# 명세 json 머리 figure_frame {"margin_lr": mm, "caption_full": true} (merge 는 부분 목록 json 의 figure_frame). 대상 = 본문 최상위
+# 문단의 캡션 달린 그림(PICTURE) — 표지 그림·표 칸 그림·캡션 없는 그림은 그대로. 한/글 길: 조판 개체 목록(HeadCtrl)의 본문(목록 0)
+# 그리기 개체(gso)와 HWPML 최상위 그리기 개체를 차례로 맞춰(수가 다르면 하지 않는다) 그 개체를 고르고(SetPosBySet·FindCtrl) 개체 속성
+# (ShapeObjDialog — HShapeObject OutsideMarginLeft·Right, ShapeCaption.CapFullSize)을 실행한다. 쓴 뒤 HWPML OUTSIDEMARGIN·
+# CAPTION FullSize 로 대조한다(frame_check — 어긋나면 저장하지 않는다). fit_width(mm, 선택)를 주면 그림 폭 + 왼·오 여백이 그 폭을
+# 넘지 않게 그림마다 여백을 줄인다 — 글자처럼 취급한 그림은 한/글이 줄이지 않고 오른쪽으로 밀어 쪽 밖으로 낸다(P-174 실측: 155 mm 그림
+# + 25 mm 여백 → 쪽 오른쪽 끝 206 mm 까지).
+GSO_TAGS = ("PICTURE", "RECTANGLE", "ELLIPSE", "ARC", "POLYGON", "CURVE", "LINE", "CONNECTLINE", "CONTAINER", "OLE",
+            "TEXTART", "UNKNOWNOBJECT")
+FRAME_METHODS = ("dialog", "props")
+
+
+def check_frame(fr, where="figure_frame"):
+    """figure_frame 꼴 — {"margin_lr": 0~60 mm, "fit_width": 50~400 mm, "caption_full": bool, "method": dialog|props(실측용)}
+    (margin_lr·caption_full 중 하나 이상). 틀리면 SpecError."""
+    if fr is None:
+        return None
+    if not isinstance(fr, dict) or not ({"margin_lr", "caption_full"} & set(fr)) \
+            or set(fr) - {"margin_lr", "fit_width", "caption_full", "method"}:
+        raise SpecError("%s 는 {margin_lr: mm, fit_width: mm, caption_full: true|false} 이어야 한다: %r" % (where, fr))
+    for k, lo, hi in (("margin_lr", 0, 60), ("fit_width", 50, 400)):
+        m = fr.get(k)
+        if m is not None and (isinstance(m, bool) or not isinstance(m, (int, float)) or not lo <= m <= hi):
+            raise SpecError("%s.%s 는 %d~%d mm 수여야 한다: %r" % (where, k, lo, hi, m))
+    if "caption_full" in fr and not isinstance(fr["caption_full"], bool):
+        raise SpecError("%s.caption_full 은 true|false 여야 한다" % where)
+    if fr.get("method", "dialog") not in FRAME_METHODS:
+        raise SpecError("%s.method 는 %s 중 하나여야 한다" % (where, "·".join(FRAME_METHODS)))
+    return fr
+
+
+def mm_hu(mm):
+    return int(round(float(mm) * 7200 / 25.4))
+
+
+def frame_margin(fr, width_hu):
+    """그림 하나의 바깥 여백 왼·오(HWPUNIT) — margin_lr, fit_width 가 있으면 (fit_width − 그림 폭)/2 을 넘지 않게(0 이상). 없으면 None."""
+    if fr.get("margin_lr") is None:
+        return None
+    m = float(fr["margin_lr"])
+    if fr.get("fit_width") and width_hu:
+        m = min(m, max(0.0, (float(fr["fit_width"]) - width_hu * 25.4 / 7200) / 2))
+    return mm_hu(m)
+
+
+def frame_objects(x):
+    """HWPML(x) 본문 최상위 문단(BODY > SECTION > P > TEXT)의 그리기 개체 차례 → [{"tag", "caption", "margin": (왼, 오) | None,
+    "full": 'true'|'false'|None, "para": 최상위 문단 차례}]. 캡션·표 칸·글상자 안(PARALIST 아래) 개체는 넣지 않는다."""
+    if not x:
+        return []
+    x, _ = hp.clean(x)
+    root = ET.fromstring(re.sub("^\ufeff?\\s*<\\?xml[^>]*\\?>", "", x, count=1))
+    out, k = [], -1
+    body = root.find("BODY")
+    for sec in body.findall("SECTION") if body is not None else []:
+        for p in sec.findall("P"):
+            k += 1
+            for t in p.findall("TEXT"):
+                for e in t:
+                    if e.tag not in GSO_TAGS:
+                        continue
+                    so = e.find("SHAPEOBJECT")
+                    om = so.find("OUTSIDEMARGIN") if so is not None else None
+                    cap = so.find("CAPTION") if so is not None else None
+                    size = so.find("SIZE") if so is not None else None
+                    sc = e.find("SHAPECOMPONENT")
+                    w = (size.get("Width") if size is not None else None) or (sc.get("CurWidth") if sc is not None else None)
+                    out.append({"tag": e.tag, "caption": cap is not None, "para": k, "width": int(w) if w else None,
+                                "margin": None if om is None else (int(om.get("Left", 0)), int(om.get("Right", 0))),
+                                "full": None if cap is None else cap.get("FullSize")})
+    return out
+
+
+def frame_targets(objs):
+    """frame_objects 가운데 틀을 입힐 것(캡션 달린 그림)의 차례 번호."""
+    return [i for i, o in enumerate(objs) if o["tag"] == "PICTURE" and o["caption"]]
+
+
+def frame_check(x, fr, start_para=-1):
+    """쓴 뒤 대조(P-174) — 최상위 문단 start_para 뒤의 캡션 달린 그림마다 바깥 여백 왼·오 = margin_lr(±2 HWPUNIT), 캡션
+    FullSize = true. → (대상 수, 어긋남 [{"k", "para", "margin", "full"}])."""
+    objs = frame_objects(x)
+    bad, n = [], 0
+    for i in frame_targets(objs):
+        o = objs[i]
+        if o["para"] <= start_para:
+            continue
+        n += 1
+        want = frame_margin(fr, o["width"])
+        m_ok = want is None or (o["margin"] is not None and all(abs(v - want) <= 2 for v in o["margin"]))
+        f_ok = not fr.get("caption_full") or str(o["full"]).lower() in ("true", "1")
+        if not (m_ok and f_ok):
+            bad.append({"k": i, "para": o["para"], "margin": o["margin"], "full": o["full"]})
+    return n, bad
+
+
+def _frame_one(s, c, fr, hu):
+    """조판 개체 c(그림) 하나에 틀(바깥 여백 왼·오 hu HWPUNIT — None 이면 그대로) — 실행 결과 True 또는 실패 글."""
+    h = s.hwp
+    if fr.get("method", "dialog") == "props":                 # 개체 Properties 대입(캐럿을 옮기지 않는다)
+        def fn():
+            p = c.Properties
+            if hu is not None:
+                p.SetItem("OutsideMarginLeft", hu)
+                p.SetItem("OutsideMarginRight", hu)
+            if fr.get("caption_full"):
+                sub = p.Item("ShapeCaption")
+                if sub is None:
+                    sub = p.CreateItemSet("ShapeCaption", "ShapeCaption")
+                sub.SetItem("CapFullSize", 1)
+            c.Properties = p
+            return True
+        return s.s.call("ShapeObject:props", fn)
+
+    def fn():                                                  # 개체를 골라 개체 속성(ShapeObjDialog) 실행
+        h.SetPosBySet(c.GetAnchorPos(0))
+        if not h.FindCtrl():
+            return "개체를 고르지 못했다(FindCtrl)"
+        ps = h.HParameterSet.HShapeObject
+        h.HAction.GetDefault("ShapeObjDialog", ps.HSet)
+        if hu is not None:
+            ps.OutsideMarginLeft = hu
+            ps.OutsideMarginRight = hu
+        if fr.get("caption_full"):
+            ps.ShapeCaption.CapFullSize = 1
+        ok = bool(h.HAction.Execute("ShapeObjDialog", ps.HSet))
+        h.Run("Cancel")
+        return True if ok else "개체 속성 실행 실패(ShapeObjDialog)"
+    return s.s.call("ShapeObjDialog:frame", fn)
+
+
+def frame_pictures(s, fr, start_para=-1, log=print):
+    """문서의 캡션 달린 본문 그림(최상위 문단 start_para 뒤)에 그림 틀을 입힌다(P-174). → 기록 {"targets", "done", "failed",
+    "skipped"(이미 같은 값), "error"}. 조판 개체 목록의 본문 그리기 개체 수가 HWPML 과 다르면 하지 않고 error."""
+    rec = {"targets": 0, "done": 0, "skipped": 0, "reduced": 0, "failed": [], "error": None, "method": fr.get("method", "dialog")}
+    s._model = None
+    s.model(refresh=True)
+    objs = frame_objects(s.last_hwpml)
+    ctrls, c = [], s.hwp.HeadCtrl
+    while c:
+        if c.CtrlID == "gso":
+            try:
+                lst = c.GetAnchorPos(0).Item("List")
+            except Exception:                                  # pywin32 com_error 등 — 본문으로 보지 않는다
+                lst = None
+            if lst == 0:
+                ctrls.append(c)
+        c = c.Next
+    if len(ctrls) != len(objs):
+        rec["error"] = "조판 개체 목록의 본문 그리기 개체 %d개 ≠ HWPML %d개 — 맞출 수 없어 그림 틀을 입히지 않았다" % (len(ctrls), len(objs))
+        return rec
+    for i in frame_targets(objs):
+        o = objs[i]
+        if o["para"] <= start_para:
+            continue
+        rec["targets"] += 1
+        want = frame_margin(fr, o["width"])
+        if want is not None and want < mm_hu(fr["margin_lr"]):
+            rec["reduced"] += 1                                # 본문 폭(fit_width)에 맞춰 여백을 줄인 그림
+        if (want is None or o["margin"] == (want, want)) and (not fr.get("caption_full") or o["full"] == "true"):
+            rec["skipped"] += 1
+            continue
+        try:
+            got = _frame_one(s, ctrls[i], fr, want)
+        except hs.TimeoutKilled:
+            raise
+        except Exception as e:                                 # pywin32 com_error 등 — 기록하고 다음 그림
+            got = "%s: %s" % (type(e).__name__, str(e)[:80])
+        if got is True:
+            rec["done"] += 1
+        else:
+            rec["failed"].append({"k": i, "para": o["para"], "error": got})
+        if rec["targets"] % 100 == 0:
+            log("  그림 틀 … %d" % rec["targets"])
+    s._model = None
+    return rec
+
+
 def insert_cell_picture(s, path, size):
     """표 칸 안 캐럿 자리에 그림(문서에 포함, 크기 mm — P-114 칸 그림). 캡션·새 번호 없음. 한/글 그림 넣기는 글자처럼 취급으로
     넣는다(본문 그림과 같은 호출 — append_picture). 쓴 뒤 칸 그림 수를 대조한다(post check 'cell_pictures')."""
@@ -1158,24 +1351,34 @@ def print_page(s, para, reads=None):
         raise
     except Exception:                                          # pywin32 com_error
         moved = False
-    got = [None, None]
-    if moved:
-        def key():
-            k = s.hwp.KeyIndicator()
-            return k[3] if isinstance(k, (tuple, list)) and len(k) > 3 and k[0] else None
-
-        def cur():
-            return s.hwp.XHwpDocuments.Active_XHwpDocument.XHwpDocumentInfo.CurrentPrintPage
-        for i, (name, fn) in enumerate((("KeyIndicator", key), ("CurrentPrintPage", cur))):
-            try:
-                v = s.s.call(name, fn)
-                got[i] = int(v) if isinstance(v, int) and not isinstance(v, bool) else None
-            except hs.TimeoutKilled:
-                raise
-            except Exception:                                  # pywin32 com_error·없는 속성·꼴이 다른 결과
-                got[i] = None
+    got = page_reads(s) if moved else [None, None]
     if reads is not None:
         reads.append(got)
+    return one_page(got)
+
+
+def page_reads(s):
+    """캐럿 자리(본문·표 칸)의 인쇄 쪽 번호 두 길 [KeyIndicator, CurrentPrintPage] — 못 읽은 길은 None."""
+    got = [None, None]
+
+    def key():
+        k = s.hwp.KeyIndicator()
+        return k[3] if isinstance(k, (tuple, list)) and len(k) > 3 and k[0] else None
+
+    def cur():
+        return s.hwp.XHwpDocuments.Active_XHwpDocument.XHwpDocumentInfo.CurrentPrintPage
+    for i, (name, fn) in enumerate((("KeyIndicator", key), ("CurrentPrintPage", cur))):
+        try:
+            v = s.s.call(name, fn)
+            got[i] = int(v) if isinstance(v, int) and not isinstance(v, bool) else None
+        except hs.TimeoutKilled:
+            raise
+        except Exception:                                      # pywin32 com_error·없는 속성·꼴이 다른 결과
+            got[i] = None
+    return got
+
+
+def one_page(got):
     vals = {v for v in got if v is not None}
     return vals.pop() if len(vals) == 1 else None
 
@@ -1299,10 +1502,17 @@ def anchor_margins_zero(s):
 CLASS_STYLE = {"h": "th", "t": "th", "c": "06_도표내용_본문중앙", "n": "need"}
 
 
-def class_plan(plan, cls, styles):
+def class_header(cls, hmerges=()):
+    """칸 등급 표의 첫 줄이 머리 줄인가 — 등급 h·t 인 칸과 그 칸에 가로로 합친 칸('<<')만 있다."""
+    wide = {c + k for r, c, n in hmerges or () if r == 0 for k in range(1, n)}
+    return bool(cls and cls[0]) and all(c in wide or "h" in k or "t" in k for c, k in enumerate(cls[0]))
+
+
+def class_plan(plan, cls, styles, title=False):
     """칸 등급 표(P-113 — 명세 칸 앞 '[[h]]'·'[[b]]'·'[[t]]'·'[[c]]'·'[[n]]') 계획: 선은 계획 그대로, 배경·스타일은 등급으로
     (h = 회색 배경 + th, t = th(배경 없음), b = td + 굵게, c = 본문 가운데(06), n = 도움말, 없음 = td — 첫 열 배경·th 를
-    쓰지 않는다), 제목 셀 없음(머리 줄 반복 안 함), 칸 너비는 모두 같게(grid — 여러 칸을 합쳐 쓰는 격자 표)."""
+    쓰지 않는다), 칸 너비는 모두 같게(grid — 여러 칸을 합쳐 쓰는 격자 표). 제목 셀은 title(명세 표에 '|---|' 제목 줄이 있고 그
+    줄이 모두 h·t — class_header)일 때 첫 줄에만 계획 값대로 — 쪽이 넘어가면 머리 줄이 반복된다(ICD P-186). 그 밖에는 없음."""
     cells = []
     for r, row in enumerate(plan["cells"]):
         out = []
@@ -1312,7 +1522,7 @@ def class_plan(plan, cls, styles):
             d["fill"] = HEAD_FILL if "h" in k else None
             st = next((CLASS_STYLE[x] for x in "htcn" if x in k), "td")
             d["style"] = styles.get(st, st)
-            d["header"] = False
+            d["header"] = bool(title and r == 0 and cf.get("header"))
             if "b" in k:
                 d["bold"] = True
             out.append(d)
@@ -2241,9 +2451,9 @@ def write(s, meta, blocks, log=print, force=False, pictures=True):
             if x["type"] == "table" and plans[n] is not None:
                 plans[n] = dict(plans[n], cells=[[dict(cf, header=True) for cf in plans[n]["cells"][0]]]
                                 + [list(row) for row in plans[n]["cells"][1:]])
-    for n, x in enumerate(items):                               # 칸 등급 표(P-113): 칸마다 배경·스타일·굵게, 같은 칸 너비, 제목 셀 없음
+    for n, x in enumerate(items):                               # 칸 등급 표(P-113): 칸마다 배경·스타일·굵게, 같은 칸 너비, 제목 셀은 머리 줄만
         if x["type"] == "table" and x.get("cls") and plans[n] is not None:
-            plans[n] = class_plan(plans[n], x["cls"], styles)
+            plans[n] = class_plan(plans[n], x["cls"], styles, x["header"] and class_header(x["cls"], x.get("hmerges")))
             if x.get("col_w"):
                 plans[n]["col_w"] = x["col_w"]
     fitting = tstyle is not None or any(plans)                 # 서식 파일이 있으면 표가 없어도 보고(P-040 과 같게)
@@ -2288,11 +2498,38 @@ def write(s, meta, blocks, log=print, force=False, pictures=True):
         rec["warnings"].append("템플릿에 없는 키 %s — 넣지 않았다" % rec["keys_absent"])
     use = {k: keys[k] for k in present}
     expect = expected_texts(m0, use, each)
+    edits, fplan, fdoc0 = fe.check(meta, "명세 json"), {}, None
+    if edits:                                                   # 표지 그림·이력서 줄(P-175) — 자리·꼴을 손대기 전에 본다
+        cp = edits.get("cover_picture")
+        if cp and not (ROOT / cp["file"]).is_file():
+            raise SpecError("표지 그림 파일이 없다: %s" % cp["file"])
+        fdoc0 = fe.read(s.last_hwpml or "")
+        try:
+            fplan = fe.locate(fdoc0, edits, broot)
+        except fe.SpecError as e:
+            raise SpecError(str(e))
+        if "revision" in fplan:
+            tb = [b for b in m0["body"] if b["type"] == "table"]
+            if len(tb) != len(fdoc0["tables"]):
+                raise SpecError("모델 최상위 표 %d개 ≠ HWPML %d개 — 이력서 표를 맞출 수 없다" % (len(tb), len(fdoc0["tables"])))
+            rid = tb[fplan["revision"]]["id"]
+            for (r, c), w in fplan["want"].items():
+                expect["%s.r%dc%d" % (rid, r, c)] = w
     if each:
         rec["each"] = replace_each(s, each)
     if use:
         r = s.replace(use)
         rec["replace"] = {k: {kk: v[kk] for kk in ("before", "after", "remaining")} for k, v in r.items()}
+    if fplan:                                                   # 키 바꾸기 뒤 — 이력서 칸의 키·양식 글자도 덮는다
+        fe_old = msgbox_mode(s, MSGBOX_YES)
+        try:
+            rec["front_edit"] = fe.apply(s, edits, fplan, ROOT, idx, apply_style, insert_text,
+                                         lambda s_, f, size: insert_cell_picture(s_, f, size), log)
+        except fe.SpecError as e:
+            raise SpecError(str(e))
+        finally:
+            if fe_old is not None:
+                msgbox_mode(s, fe_old)
     reuse, rec["objects"] = bool(trailing), []                  # 첫 항목은 제목 뒤 빈 문단이 있으면 거기에
     fmt = {"failed": [], "off": set(), "off_at": {}, "total": None,
            "float": dict(TABLE_FLOAT) if lay.get("table_float") else None}
@@ -2378,6 +2615,8 @@ def write(s, meta, blocks, log=print, force=False, pictures=True):
                 pass
         if fmt.get("measure"):
             fmt["measure"].close()
+    if meta.get("figure_frame"):                               # 그림 틀(P-174) — 쪽 인용 앞에(틀이 쪽을 밀 수 있다)
+        rec["figure_frame"] = frame_pictures(s, meta["figure_frame"], broot, log)
     rec["page_refs"] = fill_page_refs(s, items, broot, []) if any(
         PAGE_MARK_RX.search(t) for x in items for t in _item_texts(x)) else None
     pages.append(print_page(s, broot, reads))
@@ -2505,6 +2744,18 @@ def write(s, meta, blocks, log=print, force=False, pictures=True):
         problems.append("칸 그림 수 %d (기대 %d)" % (len(cpics), rec["plan"]["cell_pictures"]))
     if cbad:
         problems.append("표·그림 캡션이 명세와 다르다(%d곳) %s" % (len({b.get("at") for b in cbad}), cbad[:2]))
+    if fplan:                                                   # 표지 그림·이력서 줄 대조(P-175)
+        fe_bad = fe.check_doc(s.last_hwpml or "", fplan, edits, fdoc0)
+        rec["front_edit"]["mismatch"] = fe_bad[:20]
+        if fe_bad:
+            problems.append("앞부분 고치기(표지 그림·이력서)가 명세와 다르다 %s" % fe_bad[:3])
+    if meta.get("figure_frame"):                               # 그림 틀 대조(P-174)
+        fr_rec = rec["figure_frame"]
+        fr_rec["checked"], fr_bad = frame_check(s.last_hwpml, meta["figure_frame"], broot)
+        fr_rec["mismatch"] = fr_bad[:20]
+        if fr_rec["error"] or fr_bad:
+            problems.append("그림 틀(바깥 여백·캡션 너비)이 명세와 다르다 — %s %s" % (fr_rec["error"] or "%d곳" % len(fr_bad),
+                                                                         (fr_rec["failed"] or fr_bad)[:2]))
     inserted = rec["check"]["captions"]["newnum_inserted"]
     if None not in pages and pages[0] != pages[1]:
         problems.append("본문 첫 쪽 번호가 %d → %d 로 바뀌었다 — %s" % (tuple(pages) + (

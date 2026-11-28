@@ -136,7 +136,8 @@ def main(argv=None):
         ok = os.path.isfile(SCRIPTS[key])
         print("  백엔드 %-18s %s" % (label, "있음" if ok else "없음 — 해당 연산은 실패한다"))
     print("  hwpx-drm 지문: %s" % core.tree_sha(os.path.dirname(SCRIPTS["hwpx"])))
-    for op, script in (("insert", core.INSERT_SCRIPT), ("figpack", core.FIGPACK_SCRIPT), ("write", core.WRITE_SCRIPT)):
+    for op, script in (("insert", core.INSERT_SCRIPT), ("figpack", core.FIGPACK_SCRIPT), ("write", core.WRITE_SCRIPT),
+                       ("merge", core.MERGE_SCRIPT), ("front", core.FRONT_SCRIPT)):
         tool = os.path.join(core.SKILLS_DIR, *script)
         print("  백엔드 %-18s %s" % ("%s(doc-writer)" % op, ("있음 · 지문 %s" % core.tree_sha(os.path.dirname(tool)))
                                     if os.path.isfile(tool) else "없음 — %s 연산은 거절된다" % op))

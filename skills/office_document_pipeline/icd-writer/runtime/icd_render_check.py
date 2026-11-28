@@ -22,7 +22,7 @@
 링크: 원본 폴더·그림 폴더·보고·그림 원본·스타일 사본이 심볼릭 링크·연결 지점(junction)·하드 링크면 읽거나 쓰지 않는다(브리지가 검사한 뒤
   바꿔치기해도). 지난 그림을 지우지 못하면 새 그림으로 덮어쓰지 않는다. 배포본 스타일 지문이 다르면 그리지 않는다(끝 코드 3).
 검사: G-1 원본 꼴·스타일 지문·UTF-8, G-2 금지 지시·꾸밈·색·환경, G-3 문법 오류·지난 그림, G-4 글자 하한(프로파일 min_pt), G-5 제목·범례, G-7 파일 이름,
-  F-2·F-3·CR-12 구성도 화살표·라벨(메시지마다 '<전체 ID> <메시지명>', 전체 ID 시작지·종료지 = 선 양 끝 구분자), ID-3 번호 10 단위, F-9 주소·포트, F-10~F-14 절차(참여자·메시지·조각 제목·autonumber), F-17 상태도 오류 상태,
+  F-2·F-3·CR-12 구성도 화살표·라벨(메시지마다 한 줄 '<전체 ID>' — 메시지명 없음, 전체 ID 시작지·종료지 = 선 양 끝 상자의 구분자), ID-3 번호 10 단위, F-9 주소·포트, F-10~F-14 절차(참여자·메시지·조각 제목·autonumber), F-17 상태도 오류 상태,
   L-1·L-2 연결선, L-T 글자와 글자·연결선 겹침.
 메시지 구조 그림(_PKT, F-18~F-21)은 v0.4 에서 없앴다(사용자 결정 2026-11-02 — 바이트 배치는 데이터 요소 표 T-3 의 오프셋·크기로 쓴다).
   _PKT 파일은 그리지 않고 G-7 위반으로 알린다. 모든 그림에서 PNG 픽셀 크기가 SVG 크기와 크게 다르면 위반(G-3 — 'GraphViz has crashed' 같은 오류 그림).
@@ -106,8 +106,13 @@ KIND_RX = re.compile(r"_(CTX|NET|SEQ|STATE|PKT)(?:_(?:EXT|INT))?(?:_\d+)?$")
 ADDR_RX = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|포트\s*\d+|\bport\s*\d+", re.I)
 NET_BAN = re.compile(r"\b(color|textcolor|shape|width|height|node_width|node_height|span_width|span_height|"
                      r"default_shape|default_fontsize|fontsize|fontname)\s*=", re.I)
-CTX_LINE = re.compile(r"^(I[EI])-([A-Z0-9]+)-([A-Z0-9]+)-([A-Z0-9]+)-(%s)\s+\S" % NUM)
-CTX_LABEL = re.compile(r"^%s\s+\S[^\\]*(?:\\n%s\s+\S[^\\]*)*$" % (ID_FULL, ID_FULL))
+CTX_LINE = re.compile(r"^(I[EI])-([A-Z0-9]+)-([A-Z0-9]+)-([A-Z0-9]+)-(%s)$" % NUM)
+CTX_LABEL = re.compile(r"^%s(?:\\n%s)*$" % (ID_FULL, ID_FULL))   # F-3 — 메시지마다 한 줄 전체 식별자만(메시지명 없음)
+
+
+def box_code(text, code):
+    """상자 글자가 구분자 code 를 가리키나 — '<이름>(<구분자>)' 꼴 또는 첫 줄이 구분자 그대로(F-1 식별자만 꼴)."""
+    return "(%s)" % code in text or text.split("\\n")[0].strip() == code
 ALLOWED_CTX_ARROW = re.compile(r"^(-->|\.\.>|-(up|down|left|right)->|\.(up|down|left|right)\.>)$")
 FRAG_RX = re.compile(r"^(loop|alt|else|opt|par|break|critical|group)\b\s*(.*)$")
 CREOLE_MARK = re.compile(r'\*\*[^*]+\*\*|//[^/\n]+//|__[^_]+__|""[^"]+""|~~[^~]+~~')   # 크레올 굵게·기울임·밑줄·고정폭·물결
@@ -180,7 +185,7 @@ def lint_puml(stem, kind, text, templates):
             elif not ALLOWED_CTX_ARROW.match(arr):
                 v.append(("F-2", "화살표 꼴은 -->·..>·-up->·-down->(점선 .up.>·.down.>)만: %s" % x))
             if not (templates and "<" in label) and not CTX_LABEL.match(label):
-                v.append(("F-3", "라벨은 메시지마다 한 줄 '<전체 ID> <메시지명>'(여러 메시지는 \\n 으로 잇는다): %s" % x))
+                v.append(("F-3", "라벨은 메시지마다 한 줄 '<전체 ID>'(메시지명 없이, 여러 메시지는 \\n 으로 잇는다): %s" % x))
             elif not (templates and "<" in label):
                 for ln in label.split("\\n"):
                     lm = CTX_LINE.match(ln)
@@ -188,7 +193,7 @@ def lint_puml(stem, kind, text, templates):
                         continue
                     s_code, e_code = lm.group(3), lm.group(4)
                     src, dst = shown.get(mm.group(1), ""), shown.get(mm.group(3), "")
-                    if "(%s)" % s_code not in src or "(%s)" % e_code not in dst:
+                    if not box_code(src, s_code) or not box_code(dst, e_code):
                         v.append(("CR-12", "전체 ID 의 시작지·종료지(%s → %s)가 선 양 끝 상자의 구분자와 다르다(시작지 = 제공처): %s" % (s_code, e_code, x)))
             for bid in bad_step(label):
                 v.append(("ID-3", "번호는 4자리 10 단위(0000·0010·0020 …): %s" % bid))

@@ -81,6 +81,11 @@ python .claude\skills\sdd-uml\runtime\sdd_uml.py merge output_docs\SDD\MHS\model
 결과 `ALL\img\EXEC_ALL.png`(SDD 4.2.1 그림 — 가로로 돌린 쪽이 나으면 보고 `page`), `ALL\sdd_uml_merge_report.json` 의
 `alone`(한쪽 모델에만 있는 인터페이스 — 상대 팀과 포트·방향을 맞춘다)·`direction`(방향 어긋남)을 팀에 돌려 모델을 고친 뒤 다시 취합한다.
 
+CSCI 가 많아 CSC 단위 그림이 한 쪽에 들어가지 않으면(G-4) `--level csci`(P-172): CSCI 마다 상자 하나(이름 아래 CSC 목록),
+CSCI 쌍마다 인터페이스를 한 선으로 묶어 자료 이름을 단다. 배치는 `<out>\uml\layout.json` 의 `EXEC_ALL` 칸 —
+`linetype`(polyline·ortho), `direction`(`left-right`), `power`(`chain` 기본 = 전원 상자·선, `inbox` = 상자 안 '전원 → 기동' 글),
+`cscs`(false 면 CSC 목록을 뺀다), `grid`(행마다 SW 식별자 — 격자 배치, 규격 E-6)·`fills`·`labels`. 선마다 자료·포트는 보고 `merge.edges`. 브리지 `sdd` `step: merge` 는 아직 `level` 을 넘기지 않는다 — CSCI 단위는 직접 실행한다.
+
 ## 2. 끝 코드·보고
 
 | 끝 코드 | 뜻 | 대응 |

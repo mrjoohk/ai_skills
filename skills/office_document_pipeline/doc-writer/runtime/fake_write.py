@@ -106,6 +106,23 @@ class Extra(FakeHwp):
         return ok
 
 
+PLACEHOLDER_PIC = '<PICTURE><SHAPEOBJECT NumberingType="Figure"/></PICTURE>'
+
+
+def free_cover(x):
+    """흉내 모델의 표지 칸(첫 표, 1×1) 자리 표시 그림(크기 없음 — 앞부분 개체가 그림 번호에 세어지는 것을 흉내)을 같은 문단의 표
+    앞으로 옮긴다: 실제 템플릿 표지 칸은 비어 있어 cover_picture 를 받는데 모델 칸은 차 있어 관문이 늘 막는다(번호 셈은 그대로). 자리
+    표시가 아닌 그림(크기 있음)이나 다른 꼴이면 그대로 — 작성기가 실제 쓰기와 같이 거절한다."""
+    i = x.find("<TABLE")
+    j = x.find("</TABLE>", i)
+    if i < 0 or j < 0:
+        return x
+    tbl = x[i:j]
+    if not re.match(r'<TABLE\b(?=[^>]*\bColCount="1")(?=[^>]*\bRowCount="1")', tbl) or tbl.count(PLACEHOLDER_PIC) != 1:
+        return x
+    return x[:i] + PLACEHOLDER_PIC + tbl.replace(PLACEHOLDER_PIC, "") + x[j:]
+
+
 def want_newnums(blocks, pics, float_tables=False):
     """명세 블록 → 작성기가 넣어야 할 새 번호 [[개체 태그, [[종류, 번호]]]] — 작성기 plan 과 따로 같은 규칙을 센다: 첫 그림(그림
     넣기일 때) 그림 1 · 첫 캡션 표 표 1 · 캡션 없는 표 뒤 첫 캡션 표 그 명세 번호. float_tables(layout.table_float): 배치 표에는
@@ -171,6 +188,8 @@ def run(spec_path, dummy=False, sum_negative=False):
     try:
         paths = [meta["template"], meta["out"]] + ([meta["table_style"]] if meta.get("table_style") else []) \
             + [b["source"] for b in figs + cfigs if b["source"]]
+        cover = (meta.get("cover_picture") or {}).get("file")   # 표지 그림(머리 — 본문 그림과 같게 흉내 파일로, P-175)
+        paths += [cover] if cover else []
         for p_ in paths:                       # 먼저 모두 본다 — 하나라도 밖이면 아무것도 쓰지 않는다
             inside(tmp, p_)
         tpl = inside(tmp, meta["template"])
@@ -187,6 +206,10 @@ def run(spec_path, dummy=False, sum_negative=False):
                 q.parent.mkdir(parents=True, exist_ok=True)
                 q.write_bytes(b"\x89PNG")
                 dummies.append(b["source"])
+        if cover and (ROOT / cover).is_file():  # 저장소에 없으면 만들지 않는다 — 작성기가 실제 쓰기와 같은 명세 오류를 낸다
+            q = inside(tmp, cover)
+            q.parent.mkdir(parents=True, exist_ok=True)
+            q.write_bytes(b"\x89PNG")
         # Copy only the selected preset; the simulation never mutates source resources.
         profile_target = tmp / "document_templates" / profile["id"]
         shutil.copytree(profile_dir, profile_target, dirs_exist_ok=True)
@@ -200,6 +223,8 @@ def run(spec_path, dummy=False, sum_negative=False):
             out["profile_auto"] = profile["id"]
         else:
             tpl_hwpml = template() if not meta.get("profile") or meta.get("profile") == "technical-report" else template(meta["profile"])
+        if cover:
+            tpl_hwpml = free_cover(tpl_hwpml)
         modes = ((True, "ok"), (False, "ok"), (True, "ignore"))
         for pics, mode in modes:
             f = Extra(docs={tpl.name: tpl_hwpml})

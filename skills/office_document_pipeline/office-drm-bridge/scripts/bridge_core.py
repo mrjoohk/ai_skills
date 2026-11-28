@@ -29,12 +29,15 @@ TIMEOUT_SEC = 300
 TOP_KEYS = {"id", "op", "path", "args", "reason", "plan_ref", "created"}
 OFFICE_OPS = ("read", "search", "dump", "protect", "replace", "fill", "render")
 HWPX_OPS = ("inspect", "outline", "tables", "fields", "search", "verify", "fill", "replace", "insert", "figpack", "images",
-            "write", "sdd", "icd")
+            "write", "sdd", "icd", "pdf", "merge", "front")
 OPS = ("read", "search", "dump", "protect", "replace", "fill", "render", "purge",
        "inspect", "outline", "tables", "fields", "verify", "insert", "figpack", "images", "write", "sdd",
-       "icd")   # 모든 백엔드 연산의 합집합
+       "icd", "pdf", "merge", "front")   # 모든 백엔드 연산의 합집합
 HWPX_EXT = {".hwpx", ".hwp"}
 HWPX_OUT_EXT = {".hwpx"}                 # 한/글 쓰기 결과는 HWPX 로만 저장된다
+PDF_EXT = {".pdf"}                       # pdf: 한/글 문서의 열람용 PDF 사본(사용자가 한/글을 켜지 않고 본다 — drmHWP P-166)
+PDF_COM_TIMEOUT = 1800                   # pdf: SaveAs 'PDF' 하나(수백 쪽 문서는 수 분)
+PDF_TIMEOUT_SEC = 3600
 HWPX_TIMEOUT_SEC = 900                   # 요청 전체. 한/글 COM 호출 하나는 HWPX_COM_TIMEOUT 에서 먼저 끊긴다
 HWPX_COM_TIMEOUT = 120
 SEARCH_MAX_AGE_SEC = 24 * 3600           # replace 가 근거로 삼는 search 의 최대 나이
@@ -42,12 +45,19 @@ IDENT_RE = re.compile(r"^[A-Za-z0-9_.]{1,64}$")
 # 작성 도구는 같은 skills 폴더에 설치된 doc-writer 스킬의 runtime/ 이다(v1.3 — 프로젝트 tools/ 를 쓰지 않는다).
 SKILLS_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__", "."))), "..", ".."))
 INSERT_SCRIPT = ("doc-writer", "runtime", "insert_doc.py")
+MERGE_SCRIPT = ("doc-writer", "runtime", "merge_doc.py")       # merge(drmHWP D-120): 통합본의 절을 따로 쓴 부분 문서로 바꿔 새 파일로
+MERGE_COM_TIMEOUT = 1800                 # merge: 한/글 호출 하나(수백 쪽 통합본의 HWPML 내보내기·끼워 넣기)
+MERGE_TIMEOUT_SEC = 3600                 # merge: 요청 전체(부분 여러 개 — 755쪽 통합본에 부분 하나 실측 78초, P-168 PoC)
+PARTS_EXT = {".json"}                    # merge: 부분 목록
+FRONT_SCRIPT = ("doc-writer", "runtime", "front_doc.py")       # front(drmHWP P-132): 이미 쓴 문서의 표지 그림·목차·표목차·그림목차 → 새 파일
+FRONT_COM_TIMEOUT = 600                  # front: 한/글 호출 하나(차례 만들기 — 수백 쪽 문서)
+FRONT_TIMEOUT_SEC = 1800                 # front: 요청 전체(대상·표지 출처 열기, 차례 만들기 셋, 저장·다시 열기)
 FIGPACK_SCRIPT = ("doc-writer", "runtime", "figure_pack.py")   # figpack(P-052): 출처 그림을 그림 하나짜리 보호 문서로 나눔
 WRITE_SCRIPT = ("doc-writer", "runtime", "write_doc.py")       # write: 템플릿 + 내용 명세(.md) → 새 문서(.hwpx)
 FAKE_SCRIPT = ("doc-writer", "runtime", "fake_write.py")       # write 앞 가짜 한/글 쓰기(판정 게이트 — 한/글을 띄우지 않는다)
 SDD_SCRIPT = ("sdd-uml", "runtime", "sdd_uml.py")              # sdd: SDD 4·5장 그림(PlantUML — Windows 맑은 고딕·jar 내장 dot)·검사·명세
 ICD_SCRIPT = ("icd-writer", "runtime", "icd_render_check.py")  # icd: ICD 그림(sdd-uml PlantUML 엔진 — 같은 jar·맑은 고딕)·검사
-TOOL_OPS = ("insert", "figpack", "write", "sdd", "icd")        # 작성 도구를 부르는 연산 — 지문(insert_pin.json) 대조
+TOOL_OPS = ("insert", "figpack", "write", "sdd", "icd", "merge", "front")        # 작성 도구를 부르는 연산 — 지문(insert_pin.json) 대조
 SDD_STEPS = ("all", "doctor", "merge")
 SDD_MERGE_MAX = 30                                             # merge: 함께 취합할 모델 수 상한
 SDD_TIMEOUT_SEC = 1800                   # sdd all: 그림이 많으면(수십 장) 수 분
@@ -61,9 +71,9 @@ ICD_REPORT = "icd_render_report.json"    # icd: uml 폴더 옆 보고 — 그 �
 ICD_REPORT_MARK = '"tool": "icd_render_check"'
 ICD_EXIT = {0: "통과", 1: "규칙 위반·그리지 않은 그림(보고 icd_render_report.json 의 figures.*.lint·problems)",
             2: "사용법(인자·폴더 없음)", 3: "환경·프로파일(java·jar·dot·글꼴 — 제출용 그림을 그릴 수 없다)"}
-WRITE_TIMEOUT_SEC = 3600                 # write 요청의 실제 쓰기(긴 문서 — 단계 bat 와 같은 여유)
+WRITE_TIMEOUT_SEC = 10800                # write 요청의 실제 쓰기(긴 문서 — 표 수백·그림 수백 장 통합본은 1시간을 넘는다, drmHWP P-165)
 WRITE_COM_TIMEOUT = 1800                 # write_doc --timeout (한/글 호출 하나)
-FAKE_TIMEOUT_SEC = 1800                  # write 앞 가짜 쓰기 게이트(세 갈래 흉내 — 긴 명세는 수 분~십수 분)
+FAKE_TIMEOUT_SEC = 5400                  # write 앞 가짜 쓰기 게이트(세 갈래 흉내 — 긴 명세는 수 분~수십 분, 1만 줄 명세 실측 40분 drmHWP P-165)
 FAKE_MARK = "doc-writer/fake_write"      # 가짜 쓰기 결과 JSON 의 표지
 FIG_LINE = re.compile(r'^!\[([^\]]*)\]\(([^)"]*?)(?:\s+"(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)")?\)\s*$')   # write_doc.FIG_RX 와 같은 꼴
 CELL_FIG = re.compile(r'!\[[^\]|]*\]\(([^)"|]*?)(?:\s+"\d+(?:\.\d+)?x\d+(?:\.\d+)?")?\)')   # 표 칸 그림(write_doc._cell_pics)
@@ -133,10 +143,18 @@ HWPX_ARGS = {
     "replace": {"map": ("map", True), "out": ("out",), "search_id": ("id", True)},
     # insert: 대상(path)의 제목 before 앞에 블록 명세(spec, 저장소 안 output_docs·review_docs 의 .md)를 끼워 새 파일(out)로
     "insert":  {"spec": ("str", 400, True), "before": ("str", 200, True), "out": ("out", True)},
+    # merge: 대상(path, 통합본)의 절들을 부분 목록(parts — output_docs·review_docs 의 .json: file·start·end·page_before)의
+    # 부분 문서로 바꿔 새 파일(out)로(drmHWP D-120)
+    "merge":   {"parts": ("str", 400, True), "out": ("out", True)},
+    # front: 대상(path, 이미 쓴 문서)에 목차·표목차·그림목차(한/글 차례 만들기)와 표지 그림(cover — 저장소 안 .hwpx 의 앞부분 첫
+    # 1×1 그림 표를 통째로)을 채워 새 파일(out)로. no_toc 면 표지만(cover 필수) — drmHWP P-132 front_doc
+    "front":   {"out": ("out", True), "cover": ("str", 400), "no_toc": ("bool",)},
     # figpack: 출처(path)의 그림 문단을 out_dir(output_docs·review_docs 아래 새 폴더)에 all.hwpx·figKK.hwpx 로(보호 문서)
     "figpack": {"out_dir": ("out", True), "only": ("str", 800)},
     # images: 문서에 포함된 그림을 out_dir(output_docs·review_docs 아래 새 폴더)에 평문 파일로
     "images":  {"out_dir": ("out", True)},
+    # pdf: 문서(path)를 한/글로 열어 PDF(out — output_docs·review_docs 아래 새 .pdf, 없으면 path 옆 같은 이름)로. 보호 원본이면 PDF 도 보호본
+    "pdf":     {"out": ("out",)},
 }
 
 for _op in ("protect", "replace", "fill"):
@@ -150,8 +168,10 @@ HWPX_ARGS["sdd"] = {"step": ("choice",) + SDD_STEPS, "profile": ("str", 64), "ou
 # icd: path = ICD 그림 원본 폴더(이름 uml, output_docs·review_docs 아래). 그림은 옆 img/, 보고는 옆 icd_render_report.json.
 # templates = 견본 이름(IFC_*)·자리 글자 허용(템플릿 폴더 검사), profile = 그림 크기 규칙 프로파일 id. 초안(--draft)은 없다
 HWPX_ARGS["icd"] = {"templates": ("bool",), "profile": ("str", 64)}
-for _op in ("verify", "fill", "replace", "insert", "figpack", "write"):
+for _op in ("verify", "fill", "replace", "insert", "figpack", "write", "pdf", "merge", "front"):
     HWPX_ARGS[_op]["protection"] = ("choice", "preserve", "required")
+# pdf plaintext: 보호 원본이어도 평문 PDF 를 out 에 남긴다(사용자 지시 — 열람용 사본, 지우기는 사용자가 판단, drmHWP P-174)
+HWPX_ARGS["pdf"]["plaintext"] = ("bool",)
 
 
 class Reject(Exception):
@@ -357,6 +377,70 @@ def check_insert(root, spec):
     return real, check_tool(root, INSERT_SCRIPT, "insert"), text
 
 
+def check_merge(root, parts):
+    """merge 선행조건 → (부분 목록 실경로, 도구 실경로, 목록 글, 부분 중 보호본 있음). 목록은 저장소 안 output_docs·review_docs 의
+    .json(UTF-8, {"parts": [{"file", "start", "end", "page_before"}]}), 부분 문서는 저장소 안·bridge/·.git 밖의 .hwpx 여야 한다.
+    제목 꼴 등 나머지는 도구(merge_doc.load_parts)가 다시 본다."""
+    real = resolve_inside(root, parts)
+    if os.path.splitext(real)[1].lower() not in PARTS_EXT:
+        raise Reject("parts: .json 만 쓸 수 있다")
+    if _top_dir(root, real) not in [_norm(d) for d in OUT_DIRS]:
+        raise Reject("parts: %s 아래 목록만 쓸 수 있다" % ", ".join(OUT_DIRS))
+    if not os.path.isfile(real):
+        raise Reject("parts: 파일이 없다")
+    if os.path.getsize(real) > MAX_REQ_BYTES:
+        raise Reject("parts: 너무 크다")
+    try:
+        with open(real, "rb") as f:
+            text = f.read().decode("utf-8-sig")
+        listing = json.loads(text)
+        items = listing.get("parts")
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError):
+        raise Reject("parts: UTF-8 json {\"parts\": [...]} 로 읽지 못했다")
+    if not isinstance(items, list) or not items:
+        raise Reject("parts: parts 목록이 비었다")
+    drm = check_cover(root, listing)                         # 표지 그림(앞부분 고치기) — write 머리와 같은 규칙
+    for it in items:
+        f = it.get("file") if isinstance(it, dict) else None
+        if not isinstance(f, str):
+            raise Reject("parts: 부분마다 file 경로가 있어야 한다")
+        try:
+            doc = resolve_inside(root, f.strip())
+        except Reject:
+            raise Reject("parts 부분 문서: 저장소 밖 경로는 쓸 수 없다")
+        if os.path.splitext(doc)[1].lower() not in HWPX_OUT_EXT:
+            raise Reject("parts 부분 문서: .hwpx 만 쓸 수 있다")
+        if _top_dir(root, doc) in [_norm(d) for d in BLOCKED_SRC_DIRS]:
+            raise Reject("parts 부분 문서: 이 위치의 파일은 입력으로 쓸 수 없다")
+        if not os.path.isfile(doc):
+            raise Reject("parts 부분 문서: 파일이 없다")
+        drm = drm or drm_signature(doc) is True
+    return real, check_tool(root, MERGE_SCRIPT, "merge"), text, drm
+
+
+def check_front(root, src, args):
+    """front 선행조건 → (표지 출처 실경로 | None, 표지 출처가 보호본). 표지 출처는 저장소 안·bridge/·.git 밖의 있는 .hwpx 이고
+    대상과 달라야 한다. no_toc 면 표지 출처가 있어야 한다(할 일이 없다). 표 꼴(1×1·그림 하나)은 도구가 본다."""
+    cover = args.get("cover")
+    if args.get("no_toc") and not cover:
+        raise Reject("front: no_toc 이면 cover(표지 출처)가 있어야 한다 — 할 일이 없다")
+    if not cover:
+        return None, False
+    try:
+        real = resolve_inside(root, cover.strip())
+    except Reject:
+        raise Reject("cover: 저장소 밖 경로는 쓸 수 없다")
+    if os.path.splitext(real)[1].lower() not in HWPX_OUT_EXT:
+        raise Reject("cover: .hwpx 만 쓸 수 있다")
+    if _top_dir(root, real) in [_norm(d) for d in BLOCKED_SRC_DIRS]:
+        raise Reject("cover: 이 위치의 파일은 입력으로 쓸 수 없다")
+    if not os.path.isfile(real):
+        raise Reject("cover: 파일이 없다")
+    if _norm(real) == _norm(src):
+        raise Reject("cover: 대상과 같은 파일이다")
+    return real, drm_signature(real) is True
+
+
 def check_tool(root, script, op):
     """고정된 공용/설치 도구의 실경로와 배포 지문을 검사한다. 작업 프로젝트는 별도 CLI 인자로 전달한다."""
     tool = os.path.realpath(os.path.join(SKILLS_DIR, *script))
@@ -400,11 +484,25 @@ def _inside_file(root, p, what, exts):
     return real
 
 
+def check_cover(root, head):
+    """json 머리(write 명세)·merge 부분 목록의 cover_picture(표지 그림 — doc-writer front_edit) 경로를 본문 그림과 같은 자리 규칙으로 본다:
+    저장소 안·bridge/·.git 밖의 있는 그림 파일. 그 밖의 꼴(크기 등)은 작성기가 본다. → 그 그림이 보호 파일인가."""
+    cover = head.get("cover_picture") if isinstance(head, dict) else None
+    if cover is None:
+        return False
+    if not isinstance(cover, dict):
+        raise Reject("명세 cover_picture: {file, size} 이어야 한다")
+    fig = _inside_file(root, cover.get("file"), "cover_picture", IMG_EXT)
+    if not os.path.isfile(fig):
+        raise Reject("명세 cover_picture: 파일이 없다")
+    return drm_signature(fig) is True
+
+
 def check_write(root, real):
     """write 선행조건 → {spec_text, out, template, protection_required}. 명세(path)는 output_docs·review_docs 아래 UTF-8 .md,
     json 머리의 template(.hwpx·.hwp·.package.zip)·table_style(.json)은 저장소 안 실제 파일, profile 은 설치된 이름 또는 저장소 안
-    .json, 그림 줄의 경로는 저장소 안·bridge/·.git 밖(있는 파일은 그림 확장자 — 없으면 작성기가 자리 표시), out 은
-    output_docs·review_docs 아래 아직 없는 .hwpx."""
+    .json, 그림 줄의 경로는 저장소 안·bridge/·.git 밖(있는 파일은 그림 확장자 — 없으면 작성기가 자리 표시), 머리 cover_picture 도
+    같은 자리(있어야 한다), out 은 output_docs·review_docs 아래 아직 없는 .hwpx."""
     if _top_dir(root, real) not in [_norm(d) for d in OUT_DIRS]:
         raise Reject("path: 작성 명세는 %s 아래 .md 만 쓸 수 있다" % ", ".join(OUT_DIRS))
     if os.path.getsize(real) > MAX_REQ_BYTES:
@@ -432,6 +530,7 @@ def check_write(root, real):
         raise Reject("명세 out: 경로 글자여야 한다")
     out = _resolve_out(root, head["out"], tpl, HWPX_OUT_EXT, ".hwpx")
     required = head.get("protection") == "required" or drm_signature(tpl) is True
+    required = check_cover(root, head) or required
     body = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     for ln in body.splitlines():
         g = FIG_LINE.match(ln.rstrip())
@@ -734,8 +833,18 @@ def validate_request(raw, name_id, root):
         plan["fake"] = check_tool(root, FAKE_SCRIPT, "write")
         return req, plan
     if backend == "hwpx":
-        if op in ("fill", "replace", "insert"):
+        if op in ("fill", "replace", "insert", "merge", "front"):
             plan["out"] = _resolve_out(root, clean.get("out"), src, HWPX_OUT_EXT, ".hwpx")
+        if op == "front":
+            plan["cover"], drm = check_front(root, src, clean)
+            plan["protection_required"] = plan["protection_required"] or drm
+            plan["script"] = check_tool(root, FRONT_SCRIPT, "front")
+        if op == "merge":
+            plan["parts"], plan["script"], plan["parts_text"], drm = check_merge(root, clean["parts"])
+            plan["protection_required"] = plan["protection_required"] or drm
+        if op == "pdf":                                      # 기본은 원본 옆 같은 이름 .pdf(원본이 output_docs·review_docs 아래일 때)
+            plan["out"] = _resolve_out(root, clean.get("out") or os.path.relpath(os.path.splitext(src)[0] + ".pdf", root),
+                                       src, PDF_EXT, ".pdf")
         if op == "insert":
             plan["spec"], plan["script"], plan["spec_text"] = check_insert(root, clean["spec"])
             body = re.sub(r"<!--.*?-->", "", plan["spec_text"], flags=re.S)
@@ -825,6 +934,26 @@ def _build_hwpx(plan, root, python, scripts):
                "--out=" + plan["out"], "--report=" + rep, "--timeout=%d" % HWPX_COM_TIMEOUT, "--protection=" + policy] + project
         return {"cmd": cmd, "pre": [(spec, plan["spec_text"])], "cleanup": [spec], "outputs": [rep, plan["out"]],
                 "outputs_dirs": []}
+    if op == "merge":                                        # 보고(제목 글자가 들어 있다)는 quarantine 으로
+        rep = os.path.join(q, "%s_merge_report.md" % rid)
+        parts = os.path.join(work, "%s_parts.json" % rid)   # 검사한 목록 그대로를 넘긴다
+        cmd = [python, plan["script"], plan["src"], "--parts=" + parts, "--out=" + plan["out"], "--report=" + rep,
+               "--timeout=%d" % MERGE_COM_TIMEOUT, "--protection=" + policy] + project
+        return {"cmd": cmd, "pre": [(parts, plan["parts_text"])], "cleanup": [parts], "outputs": [rep, plan["out"]],
+                "outputs_dirs": [], "timeout": MERGE_TIMEOUT_SEC}
+    if op == "front":                                        # 보고(목차 항목 = 제목·캡션 글자)는 quarantine 으로
+        rep = os.path.join(q, "%s_front_report.md" % rid)
+        cmd = [python, plan["script"], plan["src"], "--out=" + plan["out"], "--report=" + rep,
+               "--timeout=%d" % FRONT_COM_TIMEOUT, "--protection=" + policy] + project \
+            + (["--cover=" + plan["cover"]] if plan.get("cover") else []) + (["--no-toc"] if a.get("no_toc") else [])
+        return {"cmd": cmd, "pre": [], "cleanup": [], "outputs": [rep, plan["out"]], "outputs_dirs": [],
+                "timeout": FRONT_TIMEOUT_SEC}
+    if op == "pdf":                                          # 기록은 파일 이름·COM 시간만(본문 없음) — outbox
+        log = os.path.join(outbox, "%s.log.md" % rid)
+        cmd = [python, scripts["hwpx"], "pdf", plan["src"], "--timeout=%d" % PDF_COM_TIMEOUT, "--protection=" + policy,
+               "--out=" + plan["out"], "--log=" + log] + (["--allow-plaintext"] if plan["args"].get("plaintext") else [])
+        return {"cmd": cmd, "pre": [], "cleanup": [], "outputs": [log, plan["out"]], "outputs_dirs": [],
+                "timeout": PDF_TIMEOUT_SEC}
     cmd = [python, scripts["hwpx"], op, plan["src"], "--timeout=%d" % HWPX_COM_TIMEOUT]
     if op in ("verify", "fill", "replace"):
         cmd.append("--protection=" + policy)
@@ -966,6 +1095,16 @@ def drm_signature(path):
         return None
 
 
+def known_pdf_signature(path):
+    """pdf 결과: 보호 컨테이너(DocuRay) 또는 평문 PDF 선두만 받아들인다."""
+    try:
+        with open(path, "rb") as stream:
+            head = stream.read(16)
+        return head.startswith((b"BMS DocuRay", b"%PDF-"))
+    except OSError:
+        return False
+
+
 def known_document_signature(path, hwpx=False):
     """Accept only a protected container or a supported plain document container."""
     try:
@@ -1102,6 +1241,8 @@ def handle_request(root, raw, name_id, python, scripts, runner=default_runner, c
             res["backend_sha256"] = tree_sha(os.path.dirname(plan["script"] if plan["op"] in TOOL_OPS else scripts["hwpx"]))
             if plan["op"] in ("insert", "write"):
                 res["spec_sha256"] = hashlib.sha256(plan["spec_text"].encode("utf-8")).hexdigest()
+            if plan["op"] == "merge":
+                res["parts_sha256"] = hashlib.sha256(plan["parts_text"].encode("utf-8")).hexdigest()
         built = build_command(plan, root, python, scripts)
         for p, text in built["pre"]:
             with open(p, "w", encoding="utf-8", newline="") as f:
@@ -1136,12 +1277,20 @@ def handle_request(root, raw, name_id, python, scripts, runner=default_runner, c
         if hwpx:
             res["exit_meaning"] = {"sdd": SDD_EXIT, "icd": ICD_EXIT}.get(plan["op"], HWPX_EXIT).get(
                 rc, "브리지 시간 초과 — 한/글(Hwp.exe)이 남았는지 확인한다" if rc == -9 else "알 수 없는 종료코드")
-            if plan["op"] in ("fill", "replace", "insert", "write") and os.path.isfile(plan["out"]):
+            if plan["op"] in ("fill", "replace", "insert", "write", "pdf", "merge", "front") and os.path.isfile(plan["out"]):
                 res["drm_signature"] = drm_signature(plan["out"])
-                if plan["protection_required"] and res["drm_signature"] is not True:
-                    moved = os.path.join(_qdir(root), "%s_plaintext_out.hwpx" % name_id)
-                elif rc != 0 or not known_document_signature(plan["out"], hwpx=True):
-                    moved = os.path.join(_qdir(root), "%s_unverified_out.hwpx" % name_id)
+                ext = os.path.splitext(plan["out"])[1].lower()
+                known = known_pdf_signature(plan["out"]) if plan["op"] == "pdf" else known_document_signature(plan["out"], hwpx=True)
+                plain_ok = (plan["op"] == "pdf" and plan["args"].get("plaintext") and rc == 0 and known
+                            and res["drm_signature"] is not True)          # 사용자가 평문 PDF 를 허용(P-174)
+                if plain_ok:
+                    res["plaintext_outputs"] = True
+                    res["notes"] = ["평문 PDF 다(plaintext 허용 — 사용자 지시). 보호되지 않은 열람용 사본이므로 지우기·반출은 "
+                                    "사용자가 판단한다: %s" % _rel(root, plan["out"])]
+                elif plan["protection_required"] and res["drm_signature"] is not True:
+                    moved = os.path.join(_qdir(root), "%s_plaintext_out%s" % (name_id, ext))
+                elif rc != 0 or not known:
+                    moved = os.path.join(_qdir(root), "%s_unverified_out%s" % (name_id, ext))
                 if moved:
                     os.replace(plan["out"], moved)
             if plan["op"] == "figpack" and os.path.isdir(plan["out_dir"]):
@@ -1180,7 +1329,7 @@ def handle_request(root, raw, name_id, python, scripts, runner=default_runner, c
                             "quarantine 으로 옮겼다 (24시간 뒤 자동 삭제)"]
             res["status"] = "error"
             return res
-        if hwpx and plan["op"] in ("fill", "replace", "insert", "write") and rc == 0 and not os.path.isfile(plan["out"]):
+        if hwpx and plan["op"] in ("fill", "replace", "insert", "write", "pdf", "merge", "front") and rc == 0 and not os.path.isfile(plan["out"]):
             res["notes"] = ["스크립트는 성공했으나 저장본이 없다"]
             res["status"] = "error"
             return res

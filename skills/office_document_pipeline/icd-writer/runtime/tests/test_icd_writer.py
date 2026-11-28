@@ -56,6 +56,19 @@ class TestRules(unittest.TestCase):
         self.assertEqual(IC.bad_step("IE-0275_SEQ"), ["IE-0275"])          # 번호는 10 단위
         self.assertEqual(IC.bad_step("IE-MHS-N01_SEQ IE-0270"), [])        # 임시 번호는 건너뛴다
 
+    def test_ctx_label_is_full_id_only(self):
+        """F-3: 라벨은 메시지마다 한 줄 전체 ID 만(메시지명 없음). CR-12: 식별자만 꼴 상자('UCC'·'MIT\\n(UAS)')와 예전 꼴('…(UCC)') 둘 다 받는다."""
+        head = '@startuml ICD-UAS_CTX_EXT\n!include icd_style.puml\nrectangle "UAS" as EQ {\n  rectangle "UCC" as n_UCC\n}\n'
+
+        def lint(boxes, arrow):
+            text = head + boxes + arrow + "\n@enduml\n"
+            return [c for c, _ in IC.lint_puml("ICD-UAS_CTX_EXT", "CTX", text, False)]
+        ok = 'n_UCC -down-> n_ACS : IE-UAS-UCC-ACS-0100\\nIE-UAS-UCC-ACS-0110'
+        self.assertEqual(lint('rectangle "ACS" as n_ACS\n', ok), [])
+        self.assertEqual(lint('rectangle "공중통제모의기\\n(ACS)" as n_ACS\n', ok), [])           # 예전 상자 꼴
+        self.assertIn("F-3", lint('rectangle "ACS" as n_ACS\n', 'n_UCC -down-> n_ACS : IE-UAS-UCC-ACS-0100 VSM 권한 응답'))
+        self.assertIn("CR-12", lint('rectangle "GCS" as n_ACS\n', ok))                          # 종료지 구분자가 상자와 다름
+
     def test_templates_lint_clean(self):
         for f in sorted(CANON.glob("IFC_*.puml")):
             with self.subTest(f=f.name):

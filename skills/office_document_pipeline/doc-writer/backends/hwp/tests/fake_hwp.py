@@ -97,7 +97,7 @@ class _Action:
         self.h = hwp
 
     def GetDefault(self, name, hset):
-        if name in ("CellBorderFill", "TablePropertyDialog", "TableCreate"):   # 기본값으로(앞 호출 값이 남지 않게)
+        if name in ("CellBorderFill", "TablePropertyDialog", "TableCreate", "ShapeObjDialog"):   # 기본값으로(앞 호출 값이 남지 않게)
             self.h._param_default(name)
         if name == "ParagraphShape":                   # 문단 모양 — 앞 호출의 SetItem 값이 남지 않게(실제는 캐럿 문단 값)
             self.h.HParameterSet.HParaShape.HSet.items.clear()
@@ -115,6 +115,13 @@ class _Action:
         if name in self.h.fail_actions:
             return False
         ps = self.h.HParameterSet
+        if name == "ShapeObjDialog":                                        # 고른 개체 속성(P-174 그림 틀)
+            if name not in self.h.defaults_got:
+                raise RuntimeError("fake: Execute ShapeObjDialog without GetDefault")
+            self.h.defaults_got.discard(name)
+            return self.h._shape_obj_dialog(ps.HShapeObject)
+        if name == "MakeContents" and self.h.hwpml is not None:             # 차례 만들기 (P-132 front_doc)
+            return self.h._make_contents(ps.HMakeContents)
         if self.h.caption is not None:                                      # 캡션 안 (P-049 캡션 넣기)
             return self.h._caption_action(name, ps)
         if name == "NewNumber" and self.h.hwpml is not None:                # 새 번호로 시작 (P-050)
@@ -270,7 +277,8 @@ class _FakeCtrl:
         self.Next = None
 
     def GetAnchorPos(self, kind):
-        return _FakeProps({"List": 0, "Para": self.para, "Pos": 0})
+        idx = [i for i, (kd, v) in enumerate(self.owner._units(self.para)) if kd == "o" and v.tag == self.tag]
+        return _FakeProps({"List": 0, "Para": self.para, "Pos": idx[self.k] if self.k < len(idx) else 0})
 
     @property
     def Properties(self):
@@ -446,6 +454,14 @@ class FakeHwp:
         if name == "ShapeObjAttachCaption" and self.hwpml is not None:
             self._attach_caption()
             return None
+        if name == "ShapeObjTableSelCell" and self.hwpml is not None and self.picked is not None:   # 고른 표 첫 칸(P-132 probe9)
+            para, k = self.picked
+            u = self._units(para)
+            if u[k][1].tag == "TABLE" and self.table_enter_mode == "ok":
+                self.cell = {"para": para, "k": sum(1 for kd, v in u[:k] if kd == "o" and v.tag == "TABLE"),
+                             "r": 0, "c": 0, "p": 0}
+                self.cell_block, self.block_start, self.picked = True, (0, 0), None
+            return None
         if name == "MoveSelNextParaBegin" and self.hwpml is not None and (
                 (self.selection and self.selection[0] == "tail") or
                 (not self.selection and self.end_mark == (self.caret, self.cpos))):
@@ -457,7 +473,7 @@ class FakeHwp:
             return None
         if name == "MoveSelNextParaBegin":
             k = self.selection if self.selection and self.selection[0] == "text" else ("text", self.caret, self.caret)
-            self.selection = ("text", k[1], k[2] + 1)
+            self.selection = ("text", k[1], k[2] + 1, "begin")   # 다음 문단 처음까지(P-132 실측 — Delete 하면 그 문단은 그대로)
             return None
         if name == "MoveSelParaEnd":
             k = self.selection if self.selection and self.selection[0] == "text" else ("text", self.caret, self.caret)
@@ -493,6 +509,12 @@ class FakeHwp:
                 self.find_at = sel[1]
             elif sel[0] == "tail":                         # 문단 a 끝 → b 끝(True)·처음(False): a 그대로, a+1..b 를 지운다
                 self._delete_tail(*sel[1:])                 # (b 처음까지면 b 글자가 a 뒤에 붙는다)
+            elif sel[0] == "text" and len(sel) == 4 and self.cpos in (None, 0):
+                # 문단 a 처음 → 문단 e 처음 (P-132 실측 front_doc V2): a..e-1 이 통째로 사라지고 e 는 그릇·글자 그대로
+                tops = self._top_paras()
+                if sel[2] >= len(tops):
+                    raise RuntimeError("fake: 다음 문단 처음 선택이 문서 끝을 넘는다")
+                self.hwpml = self.hwpml[:tops[sel[1]][0]] + self.hwpml[tops[sel[2]][0]:]
             elif sel[0] == "text":
                 self._merge_paras(sel[1], sel[2] + 1, keep_text_from=None)
             elif sel[0] == "toend" and sel[2]:              # 문단 가운데(끝)에서 문서 끝까지: 앞 글자는 남고 뒤 문단은 사라진다
@@ -562,7 +584,55 @@ class FakeHwp:
 
     _CHARMAP = {"TAB": "\t", "LINEBREAK": "\n", "NBSPACE": " ", "FWSPACE": " "}
     CTRL_IDS = {"SECDEF": "secd", "COLDEF": "cold", "PAGENUM": "pgnp", "NEWNUM": "nwno", "PAGEHIDING": "pghd",
-                "HEADER": "head", "FOOTER": "foot", "BOOKMARK": "bokm", "TABLE": "tbl"}
+                "HEADER": "head", "FOOTER": "foot", "BOOKMARK": "bokm", "TABLE": "tbl", "PICTURE": "gso"}
+
+    # -------------------------------------------------------------- 개체 고르기·개체 속성 흉내(P-174 그림 틀) — 실측 전 가정
+    frame_mode = "ok"                          # ok / nofind(FindCtrl 실패) / ignore(개체 속성을 실행해도 바뀌지 않음 — 음성대조)
+    picked = None                              # 고른 개체 (루트 문단, 단위 번호)
+
+    def SetPosBySet(self, ps):
+        self.log.append(("SetPosBySet", ps.Item("List"), ps.Item("Para"), ps.Item("Pos")))
+        self.cell, self.caption, self.selection, self.picked = None, None, None, None
+        self.caret, self.cpos = ps.Item("Para"), ps.Item("Pos")
+        return True
+
+    def FindCtrl(self):
+        self.log.append(("FindCtrl",))
+        u = self._units(self.caret)
+        if self.frame_mode == "nofind" or self.cpos is None or not 0 <= self.cpos < len(u) or u[self.cpos][0] != "o":
+            return False
+        self.picked = (self.caret, self.cpos)
+        return True
+
+    def _shape_obj_dialog(self, ps):
+        import xml.etree.ElementTree as ET
+        if self.picked is None:
+            return False
+        para, k = self.picked
+        el = self._para_el(para)
+        u = self._units(para, el)
+        obj = u[k][1]
+        self.log.append(("ShapeObjDialog", obj.tag, getattr(ps, "OutsideMarginLeft", None),
+                         getattr(ps, "OutsideMarginRight", None), getattr(ps.ShapeCaption, "CapFullSize", None)))
+        if self.frame_mode == "ignore":
+            return True
+        so = obj.find("SHAPEOBJECT")
+        if so is None:
+            so = ET.Element("SHAPEOBJECT")
+            obj.insert(0, so)
+        for side in ("Left", "Right"):
+            v = getattr(ps, "OutsideMargin" + side, None)
+            if v is not None:
+                om = so.find("OUTSIDEMARGIN")
+                if om is None:
+                    om = ET.Element("OUTSIDEMARGIN", {"Left": "0", "Right": "0", "Top": "0", "Bottom": "0"})
+                    so.insert(0, om)
+                om.set(side, str(v))
+        full, cap = getattr(ps.ShapeCaption, "CapFullSize", None), so.find("CAPTION")
+        if full is not None and cap is not None:
+            cap.set("FullSize", "true" if full else "false")
+        self._set_units(para, u)
+        return True
 
     def _para_el(self, i):
         import xml.etree.ElementTree as ET
@@ -696,6 +766,9 @@ class FakeHwp:
                 return False
             p.set("Style", str(ps.HStyle.Apply))
             p.set("ParaShape", self._attr(st, "ParaShape") or "0")
+            if self.cell_style_resets_char:
+                for tx in p.findall("TEXT"):
+                    tx.set("CharShape", self._attr(st, "CharShape") or "0")
         self._put_para(self.cell["para"], el)
         return True
 
@@ -846,7 +919,61 @@ class FakeHwp:
                   "TableColBegin": _no_block(lambda h: h.cell.update(c=0, p=0)),
                   "TableCellBlockExtend": lambda h: setattr(h, "block_extend", bool(h.cell_block)),
                   "TableMergeCell": lambda h: h._cell_merge(),
-                  "ParagraphShapeAlignCenter": lambda h: h._cell_align("Center")}
+                  "ParagraphShapeAlignCenter": lambda h: h._cell_align("Center"),
+                  "MoveListBegin": _no_block(lambda h: h.cell.update(p=0)),                     # 앞부분 고치기(P-175)
+                  "MoveSelListEnd": _no_block(lambda h: setattr(h, "selection", ("cell_all",))),
+                  "Delete": lambda h: h._cell_clear()}
+
+    # 문단 모양·글자 모양 속성(ParaShape·CharShape) 흉내 — 칸 안에서만, 값 = 모양 번호 묶음(읽은 때의 값)
+    shape_mode = "ok"                          # ok / ignore(대입이 듣지 않음 — 음성 대조)
+    cell_style_resets_char = False             # True: 칸에 스타일을 입히면 글자 모양도 스타일 것으로(실측 r8 — 직접 서식이 사라짐)
+
+    def _cell_p(self):
+        el = self._para_el(self.cell["para"])
+        _, plist = self._cell_ps(el)
+        return el, plist.findall("P")[self.cell["p"]]
+
+    def _shape_get(self, name):
+        if self.cell is None:
+            raise RuntimeError("fake: %s 는 칸 안에서만 흉내" % name)
+        _, p = self._cell_p()
+        tx = p.find("TEXT")
+        return _FakeProps({"id": p.get("ParaShape") if name == "ParaShape" else tx.get("CharShape", "0")})
+
+    def _shape_set(self, name, ps):
+        if self.cell is None:
+            raise RuntimeError("fake: %s 는 칸 안에서만 흉내" % name)
+        self.log.append(("Set" + name, self.cell["r"], self.cell["c"]))
+        if self.shape_mode != "ok":
+            return
+        el, p = self._cell_p()
+        if name == "ParaShape":
+            p.set("ParaShape", ps.Item("id"))
+        else:
+            for tx in p.findall("TEXT"):
+                tx.set("CharShape", ps.Item("id"))
+        self._put_para(self.cell["para"], el)
+
+    ParaShape = property(lambda h: h._shape_get("ParaShape"), lambda h, v: h._shape_set("ParaShape", v))
+    CharShape = property(lambda h: h._shape_get("CharShape"), lambda h, v: h._shape_set("CharShape", v))
+
+    table_enter_mode = "ok"                    # ok / stay(ShapeObjTableSelCell 이 칸으로 들어가지 않음 — 음성 대조)
+    cell_clear_mode = "ok"                     # ok / ignore(칸 글자 지우기가 듣지 않음 — 음성 대조)
+
+    def _cell_clear(self):
+        """칸 목록 전체를 고른 뒤 Delete 흉내: 첫 문단(모양 그대로)만 남기고 글자·개체를 지운다. 고른 것이 없으면 아무것도 하지 않는다."""
+        sel, self.selection = self.selection, None
+        if sel != ("cell_all",) or self.cell_clear_mode != "ok":
+            return
+        el = self._para_el(self.cell["para"])
+        _, plist = self._cell_ps(el)
+        ps = plist.findall("P")
+        for extra in ps[1:]:
+            plist.remove(extra)
+        self._rebuilt(ps[0], [])
+        self.cell["p"] = 0
+        self._put_para(self.cell["para"], el)
+        self.log.append(("CellClear", self.cell["r"], self.cell["c"]))
 
     # -------------------------------------------------------------- 표 서식 흉내 (P-040) — 실측 PoC P-038 A1~A3
     cell_block = False
@@ -879,7 +1006,7 @@ class FakeHwp:
         return r | (g << 8) | (b << 16)
 
     def _param_default(self, name):
-        setid = {"CellBorderFill": "CellBorderFill", "TablePropertyDialog": "ShapeObject",
+        setid = {"CellBorderFill": "CellBorderFill", "TablePropertyDialog": "ShapeObject", "ShapeObjDialog": "ShapeObject",
                  "TableCreate": "TableCreation"}[name]
         ps = getattr(self.HParameterSet, "H" + setid)
         for k in [k for k in vars(ps) if k not in ("HSet", "_unsettable", "_owner")]:
@@ -1270,6 +1397,17 @@ class FakeHwp:
         last = max((z for z in eff if z[0] <= q), key=lambda z: z[1], default=None)
         return last[3] + q - last[0] if last else q + 1
 
+    table_split_pages = 0                      # 캡션 달린 표가 쪽을 넘는 흉내(P-181 실측): 표 문단 쪽·차례 쪽 = 시작 쪽 + 이 값, 칸 안 = 시작 쪽
+
+    def _shown_page(self, i, in_cell=False):
+        n = self._print_page(i)
+        if self.table_split_pages and not in_cell:
+            s, e = self._top_paras()[i]
+            x = self.hwpml[s:e]
+            if "<TABLE" in x and "<CAPTION" in x:
+                n += self.table_split_pages
+        return n
+
     def KeyIndicator(self):
         """상태 표시줄 정보 (succ, seccnt, secno, prnpageno, colno, line, pos, over, ctrlname) — pyhwpx key_indicator 꼴.
         캐럿 최상위 문단의 인쇄 쪽 번호(흉내)."""
@@ -1280,7 +1418,7 @@ class FakeHwp:
             return (True, 1, 1, 1, 1, 1, 1, False, "")
         pages = self._pages()
         i = min(self.caret or 0, len(pages) - 1)
-        return (True, len(re.findall(r"<SECTION\b", self.hwpml)), pages[i][0] + 1, self._print_page(i), 1, 1,
+        return (True, len(re.findall(r"<SECTION\b", self.hwpml)), pages[i][0] + 1, self._shown_page(i, self.cell is not None), 1, 1,
                 (self.cpos or 0) + 1, False, "")
 
     @property
@@ -1302,7 +1440,7 @@ class FakeHwp:
 
             @property
             def CurrentPrintPage(self):
-                return 1 if h.hwpml is None else h._print_page(min(h.caret or 0, len(h._pages()) - 1))
+                return 1 if h.hwpml is None else h._shown_page(min(h.caret or 0, len(h._pages()) - 1), h.cell is not None)
         return NS(Active_XHwpDocument=NS(XHwpDocumentInfo=Info()))
 
     picture_mode = "ok"                        # ok / fail(None 반환) / ghost(개체를 돌려주지만 문서에는 안 들어감)
@@ -1564,6 +1702,75 @@ class FakeHwp:
                     if tx.get("CharShape") == old:
                         tx.set("CharShape", new)
                 self._put_para(k, pel)
+        return True
+
+    contents_page_shift = 0                     # 차례 만들기 흉내 쪽에 더할 값 — 쪽 대조 음성 대조용
+
+    def _make_contents(self, ps):
+        """차례 만들기 흉내 (P-132 실측 front_poc·probe): Type 1(텍스트로 넣기)만 된다 — 0·2·3 은 한/글 안 예외
+        (RPC_E_SERVERFAULT). Make 비트 1 제목 차례(+16 개요 문단으로 모으기 — 1 만이면 머리 줄만), 2 표, 4 그림.
+        캐럿 문단 뒤에 (표·그림이면 빈 문단) + 머리 줄 '<제목 차례>'·'<표 차례>'·'<그림 차례>' + 항목('번호 제목⇥쪽', 바탕글)
+        + 빈 문단. 제목은 개요 스타일('COMSAF 개요 N'·'개요 N') 문단, 번호 '1.1.' 꼴. 표·그림은 캡션 없는 개체도
+        '표 N '(개체마다 센 번호 — 캡션이 있으면 그 자동 번호). 쪽은 그 문단의 인쇄 쪽(_print_page)."""
+        import xml.etree.ElementTree as ET
+        typ, make = getattr(ps, "Type", 0), getattr(ps, "Make", 0)
+        self.log.append(("MakeContents", make, typ))
+        if typ != 1:
+            raise RuntimeError("fake: MakeContents Type %r — 실측 RPC_E_SERVERFAULT" % typ)
+        names = {k: self._attr(v, "Name") for k, v in self._head_items(self.hwpml, "STYLE").items()}
+        tops = self._top_paras()
+
+        def text_of(el):
+            out = []
+            for t in el.findall("TEXT"):
+                for e in t:
+                    if e.tag == "CHAR":
+                        out.append((e.text or "") + "".join(("\t" if c.tag == "TAB" else "") + (c.tail or "") for c in e))
+                    elif e.tag == "AUTONUM":
+                        out.append(e.get("Number", ""))
+            return re.sub(r"[ ]+", " ", "".join(out))
+
+        lines, lead = [], False
+        if make & 1:
+            head = "<제목 차례>"
+            counts = [0] * 8
+            for i, (s, e) in enumerate(tops):
+                el = ET.fromstring(self.hwpml[s:e])
+                g = re.match(r"^(?:COMSAF )?개요 (\d)$", names.get(el.get("Style", "0")) or "")
+                if not (make & 16) or not g:
+                    continue
+                lv = int(g.group(1))
+                counts[lv] += 1
+                counts[lv + 1:] = [0] * (8 - lv - 1)
+                num = ".".join(str(c) for c in counts[1:lv + 1]) + "."
+                lines.append("%s %s\t%d" % (num, text_of(el).strip(), self._print_page(i) + self.contents_page_shift))
+        elif make & 6:
+            tag, kind = ("TABLE", "표") if make & 2 else ("PICTURE", "그림")
+            head, lead, n = "<%s 차례>" % kind, True, 0
+            for i, (s, e) in enumerate(tops):
+                for obj in ET.fromstring(self.hwpml[s:e]).iter(tag):
+                    n += 1
+                    cap = obj.find("SHAPEOBJECT/CAPTION")
+                    title = ""
+                    if cap is not None:
+                        p = cap.find("PARALIST/P")
+                        t = text_of(p) if p is not None else ""
+                        g = re.match(r"^\s*%s\s*(\d+)\s*(.*)$" % kind, t, re.S)
+                        n, title = (int(g.group(1)), g.group(2).strip()) if g else (n, t.strip())
+                    lines.append("%s %d %s\t%d" % (kind, n, title, self._shown_page(i) + self.contents_page_shift))
+        else:
+            return False
+        def para(t):
+            from xml.sax.saxutils import escape
+            body = escape(t).replace("\t", "<TAB/>")
+            return '<P ParaShape="0" Style="0"><TEXT CharShape="0"><CHAR>%s</CHAR></TEXT></P>' % body
+        new = ([para("")] if lead else []) + [para(head)] + [para(t) for t in lines] + [para("")]
+        cur = self._para_el(self.caret)                 # 실측(front_doc 첫 실행): 캐럿 문단의 문단 모양이 바뀐다(3 → 25)
+        cur.set("ParaShape", self._clone_parashape(cur.get("ParaShape", "0"), Contents="1"))
+        self._put_para(self.caret, cur)
+        tops = self._top_paras()
+        e = tops[self.caret][1]
+        self.hwpml = self.hwpml[:e] + "".join(new) + self.hwpml[e:]
         return True
 
     def _insert_file(self, file_name, keep_style):

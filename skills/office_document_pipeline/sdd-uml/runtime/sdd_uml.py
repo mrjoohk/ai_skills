@@ -62,6 +62,8 @@ NEED = "작성 필요"
 SW_ID_RX = re.compile(r"^[A-Z][A-Z0-9_]*$")    # SW 식별자(프로파일 sw_ids·모델 external_sw — 실행 개념도의 SW 상자)
 IF_DIRS = ("in", "out", "both")
 STRUCT_KINDS = ("STRUCT", "EXEC")               # CSCI 단위 생성 그림 — SW 구성·실행 개념도(P-084)
+CSCI_HAND = {"act": "CSCI_ACT", "seq": "CSCI_SEQ"}   # CSCI 단위 손 그림 — CSC 사이 액티비티·시퀀스(P-172, 모델 csci_diagrams)
+BASE_KIND = {"CSCI_ACT": "ACT", "CSCI_SEQ": "SEQ"}
 FIG = {"dpi": 200, "body_w_mm": 150.0, "body_h_mm": 235.0, "min_pt": 8.0}   # 지금 프로파일의 그림 값(Model 이 채운다)
 
 
@@ -537,9 +539,12 @@ class Model:
                 raise ModelError("interfaces[%d].port 가 비었다(예 'UDP 40101' — 상대 모델과 같은 글자로 맞춘다)" % i)
             for k in ("port", "data", "rate"):
                 _req_str(f.get(k), "interfaces[%d].%s" % (i, k))
+        cd = d.get("csci_diagrams", []) or []
+        if not isinstance(cd, list) or set(cd) - set(CSCI_HAND) or len(set(cd)) != len(cd):
+            raise ModelError("csci_diagrams 는 [\"act\", \"seq\"] 중 고른 목록(CSCI 단위 손 그림 D-<CSCI>_ACT·_SEQ)")
         ct = d.get("csci_text") or {}
-        if not isinstance(ct, dict) or set(ct) - {"struct", "exec"}:
-            raise ModelError("csci_text 는 {struct, exec}")
+        if not isinstance(ct, dict) or set(ct) - {"struct", "exec", "act", "seq"}:
+            raise ModelError("csci_text 는 {struct, exec, act, seq}")
         for k, v in ct.items():
             _req_str(v, "csci_text.%s" % k)
         for k in ("port", "data", "rate", "label", "power"):    # 그림 글 — 따옴표는 PlantUML 문법과 부딪힌다
@@ -764,6 +769,19 @@ def sw_exec_stem(m):
     return "D-%s_EXEC" % m.d["csci"]["abbr"]
 
 
+def csci_hand_stem(m, k):
+    return "D-%s_%s" % (m.d["csci"]["abbr"], k.upper())
+
+
+def csci_hand(m):
+    """CSCI 단위 손 그림 [(stem, kind, 키)] — 모델 csci_diagrams 차례."""
+    return [(csci_hand_stem(m, k), CSCI_HAND[k], k) for k in m.d.get("csci_diagrams", []) or []]
+
+
+def csc_lane_names(m):
+    return {norm(c["name"] + " CSC") for c in m.cscs()}
+
+
 def has_exec(m):
     return bool(m.d.get("startup") or m.d.get("interfaces"))
 
@@ -892,7 +910,7 @@ def generated_stems(m):
 
 
 def expected_files(m):
-    out = []
+    out = [(s, k, None, None) for s, k, _ in csci_hand(m)]
     for csc, u in m.csus():
         out.append((m.stem(u, "ACT"), "ACT", csc, u))
         out.append((m.stem(u, "SEQ"), "SEQ", csc, u))
@@ -1009,7 +1027,9 @@ def lint_file(m, path, kind, csc, u):
             v.append(("C-0", "모델과 다르다 — 손으로 고쳤거나 모델·layout 을 고친 뒤 gen 을 안 돌렸다"))
     if kind == "ACT":
         v += lint_act(m, body, u)
-    if kind == "SEQ":
+    if kind == "CSCI_ACT":
+        v += lint_act(m, body, None)
+    if kind in ("SEQ", "CSCI_SEQ"):
         v += lint_seq(body)
     return v
 
@@ -1022,7 +1042,17 @@ def lint_act(m, body, u):
     if not any(x in ("stop", "end") for x in b):
         v.append(("A-1", "종료 노드(stop) 없음"))
     lanes = [x.strip("|").strip() for x in b if re.match(r"^\|[^|]+\|$", x)]
-    if lanes and norm(lanes[0]) != norm(u["name"] + " CSU"):
+    if u is None:                                           # CSCI 액티비티(P-172): CSC 마다 스윔레인 또는 묶음(partition)
+        parts = [mm.group(1) or mm.group(2) for mm in (re.match(r'^partition\s+(?:"([^"]+)"|(\S+))', x) for x in b) if mm]
+        own = csc_lane_names(m)
+        if not lanes and not parts:
+            v.append(("A-6", "CSCI 액티비티는 CSC 마다 스윔레인('|<CSC 이름> CSC|') 또는 묶음('partition \"<CSC 이름> CSC\" {')으로 나눈다"))
+        elif norm((lanes or parts)[0]) not in own:
+            v.append(("A-6", "첫 스윔레인·묶음은 이 CSCI 의 CSC('<CSC 이름> CSC')여야 한다(지금 '%s')" % (lanes or parts)[0]))
+        for x in parts:
+            if norm(x).endswith("CSC") and norm(x) not in own:
+                v.append(("A-6", "묶음 '%s' 가 이 CSCI 의 CSC 가 아니다" % x))
+    elif lanes and norm(lanes[0]) != norm(u["name"] + " CSU"):
         v.append(("A-6", "첫 스윔레인은 '|%s CSU|' 여야 한다(지금 '%s')" % (u["name"], lanes[0])))
     depth = []                                              # if 마다 else 를 보았는가
     ops = m.all_op_names()
@@ -1126,9 +1156,10 @@ def cmd_lint(m, rep):
     for stem, kind, csc, u in expected_files(m):
         p = m.uml / (stem + ".puml")
         if not p.exists():
-            if kind in ("ACT", "SEQ"):
+            if kind in ("ACT", "SEQ") + tuple(CSCI_HAND.values()):
+                bk = BASE_KIND.get(kind, kind)
                 needs.append("%s: %s 원본 없음(프로파일 %s 의 %s 에서 시작)" % (
-                    u["id"], kind, m.prof["id"], Path(m.prof["%s_template" % kind.lower()]).name))
+                    u["id"] if u else stem, kind, m.prof["id"], Path(m.prof["%s_template" % bk.lower()]).name))
             else:
                 res[stem] = [("C-0", "생성 파일 없음 — gen 을 돌린다")]
                 viol += 1
@@ -1195,9 +1226,14 @@ def cmd_render(m, rep, relayout=False):
                     result[s] = r
                     bad += 1
                     continue
-            hits = overlaps(svg, k) if k != "SEQ" else []
-            # 규칙 L-3: 클래스 그림이 겹치면 꺾인 선 → 직선 + 왼→오 — 겹침이 없고 G-4 도 지키는 첫 배치. 고른 배치는 layout.json
-            if hits and k in ("CLS", "CLS_DETAIL") + STRUCT_KINDS and s not in m.layout:
+            hits = overlaps(svg, BASE_KIND.get(k, k)) if BASE_KIND.get(k, k) != "SEQ" else []
+            pt0 = fig_size(png, svg)[2] if k in ("CLS", "CLS_DETAIL") + STRUCT_KINDS else None
+            small = pt0 is not None and pt0 < FIG["min_pt"]
+            # 규칙 L-3: 클래스 그림이 겹치거나 글자가 G-4 보다 작으면(넓게 퍼진 그림 — drmHWP P-175) 꺾인 선 → 직선 + 왼→오 —
+            # 겹침이 없고 G-4 도 지키는 첫 배치. 글자만 작고 어느 배치도 G-4 를 못 지키면 겹침 없이 글자가 가장 커지는 배치(기본보다
+            # 클 때). 고른 배치는 layout.json
+            if (hits or small) and k in ("CLS", "CLS_DETAIL") + STRUCT_KINDS and s not in m.layout:
+                best = None                                 # (pt, 배치, 글, png, svg) — 글자만 작을 때 차선
                 for step in LAYOUT_STEPS:
                     m.layout[s] = dict(step)
                     txt = gen_text(m, s)
@@ -1211,12 +1247,21 @@ def cmd_render(m, rep, relayout=False):
                         layout_changed = True
                         r["layout"] = m.layout[s]
                         break
+                    if not hits and pt2 is not None and pt2 > pt0 and not overlaps(s2, k) and (best is None or pt2 > best[0]):
+                        best = (pt2, dict(step), txt, p2, s2)
                 else:
-                    m.layout.pop(s, None)                   # 어느 배치로도 못 풀면 기본(직선)으로 두고 알린다
-                    png, svg, err = render_one(s, gen_text(m, s), td, jar)
+                    if best:                                # 글자만 작았다 — 겹침 없이 가장 큰 배치
+                        m.layout[s] = best[1]
+                        png, svg, err = render_one(s, best[2], td, jar)   # 같은 이름으로 그려 덮였을 수 있다 — 다시
+                        (m.uml / (s + ".puml")).write_text(best[2], encoding="utf-8")
+                        layout_changed = True
+                        r["layout"] = m.layout[s]
+                    else:
+                        m.layout.pop(s, None)               # 어느 배치로도 못 풀면 기본(직선)으로 두고 알린다
+                        png, svg, err = render_one(s, gen_text(m, s), td, jar)
             if hits:
                 r["overlaps"] = hits[:20]
-                r["fix"] = ("클래스: 관계·이웃을 줄이거나 detail_split 로 나눈다" if k != "ACT"
+                r["fix"] = ("클래스: 관계·이웃을 줄이거나 detail_split 로 나눈다" if BASE_KIND.get(k, k) != "ACT"
                             else "행동·레인 순서를 바꾸거나 나눈다(규칙 L-4·A-7)")
                 bad += 1
             shutil.copyfile(png, m.img / (s + ".png"))
@@ -1265,8 +1310,12 @@ def cmd_check(m, rep):
             for ln in dict.fromkeys(x for x in lanes if norm(x) != norm(u["name"] + " CSU")):
                 if norm(ln) not in ext_labels:
                     v.append(("R-4", "%s: 액티비티 레인 '%s' 가 시퀀스 상대(<<…>>·actor)에 없다" % (pa.stem, ln)))
+    v += check_csci_hand(m)
     needs = rep.setdefault("needs", [])
     ct = m.d.get("csci_text") or {}
+    for s, k, key in csci_hand(m):
+        if empty(ct.get(key)):
+            needs.append("%s: CSCI %s 그림 설명 문단(csci_text.%s)" % (m.d["csci"]["abbr"], k.split("_")[1], key))
     if empty(ct.get("struct")):
         needs.append("%s: SW 구성 그림 설명 문단(csci_text.struct)" % m.d["csci"]["abbr"])
     if not has_exec(m):
@@ -1311,6 +1360,33 @@ def cmd_check(m, rep):
                 needs.append("%s.%s: 변수 기능" % (k["name"], a["name"]))
     rep["check"] = [list(x) for x in v]
     return 1 if v else 0
+
+
+def check_csci_hand(m):
+    """CSCI 액티비티·시퀀스(P-172) — <<CSC>> 참여자·레인은 이 CSCI 의 CSC, <<외부 SW>> 는 아는 SW 이름(R-7),
+    CSC 아닌 액티비티 레인은 시퀀스 상대에 있어야 한다(R-4)."""
+    v, own = [], csc_lane_names(m)
+    sw = {norm(n) for n in m.sw_names.values()} | {norm(m.d["csci"]["name"])}
+    ext = None
+    ps = m.uml / (csci_hand_stem(m, "seq") + ".puml")
+    if "seq" in (m.d.get("csci_diagrams") or []) and ps.exists():
+        body = [x for x in strip_body(ps.read_text(encoding="utf-8-sig")) if x]
+        ext = set()
+        for alias, pp in seq_participants(body).items():
+            lab = norm(pp["label"].lstrip(":").replace("\\n", " "))   # 긴 이름은 \\n 으로 줄을 나눠도 된다(P-172)
+            if pp["stereo"] == "CSC" and lab not in own:
+                v.append(("R-7", "%s: <<CSC>> 참여자 '%s' 가 이 CSCI 의 CSC 가 아니다" % (ps.stem, pp["label"])))
+            if pp["stereo"] == "외부 SW" and lab not in sw:
+                v.append(("R-7", "%s: <<외부 SW>> 참여자 '%s' 가 프로파일 sw_ids·모델 external_sw 이름이 아니다" % (ps.stem, pp["label"])))
+            if pp["stereo"] or pp["kw"] == "actor":
+                ext.add(lab)
+    pa = m.uml / (csci_hand_stem(m, "act") + ".puml")
+    if "act" in (m.d.get("csci_diagrams") or []) and pa.exists():
+        lanes = [x.strip("|").strip() for x in strip_body(pa.read_text(encoding="utf-8-sig")) if re.match(r"^\|[^|]+\|$", x)]
+        for ln in dict.fromkeys(x for x in lanes if norm(x) not in own):
+            if ext is not None and norm(ln) not in ext:
+                v.append(("R-4", "%s: 액티비티 레인 '%s' 가 CSCI 시퀀스 상대(<<…>>·actor)에 없다" % (pa.stem, ln)))
+    return v
 
 
 # ----------------------------------------------------------------------------------------------- merge (전체 실행 개념도, P-084)
@@ -1392,7 +1468,185 @@ def gen_merge(models, layout, stem=MERGE_STEM):
     return "\n".join(lines) + "\n", pairs, alone
 
 
-def cmd_merge(paths, out, rep, profile=None, project_root=None):
+def _csci_box(mm, alias, power=False, cscs=True):
+    """CSCI 단위 취합 상자 — CSCI 이름(약어) 아래 CSC 이름 목록(P-172). power 면 이름 아래에 전원·기동(startup)을 적는다."""
+    c = mm.d["csci"]
+    out = ["rectangle %s [" % alias] + wrap_name("%s (%s)" % (c["name"], c["abbr"]), 14) + ["----"]
+    st = mm.d.get("startup") or {}
+    if power and st:
+        out += wrap_name("%s → %s" % (st["power"], st["label"]), 14) + ["----"]
+    if cscs:
+        out += [x for csc in mm.cscs() for x in wrap_name(csc["name"] + " CSC", 14)]
+    elif out[-1] == "----":
+        out.pop()
+    return out + ["]"]
+
+
+def _join_data(items, width=12):
+    """묶은 선 글 — 자료 이름(겹치지 않게)마다 width 글자쯤에서 줄을 나누고 '·' 로 잇는다."""
+    words = list(dict.fromkeys(x.strip() for x in items if x and x.strip()))
+    out = []
+    for i, w in enumerate(words):
+        part = wrap_name(w, width) or [w]
+        if i < len(words) - 1:
+            part[-1] += "·"
+        out += part
+    return plab("\n".join(out))
+
+
+def gen_merge_csci(models, layout, stem=MERGE_STEM):
+    """CSCI 단위 전체 실행 개념도(P-172) — 본문 한 쪽에 들어가게 CSCI 마다 상자 하나(안에 CSC 이름), 전원 인가·기동,
+    CSCI 쌍마다 인터페이스를 한 선으로 묶고(양방향이면 <-->) 자료 이름을 글로 단다. 짝은 CSC 단위 merge 와 같다."""
+    prof = models[0].prof
+    sysn = prof.get("system_name") or "체계"
+    pairs, alone = merge_pairs(models)
+    lines = gen_header(stem, layout)
+    inbox = layout.get("power") == "inbox"                    # layout.json EXEC_ALL.power: chain(기본 — 전원 상자·선) · inbox(상자 안 글), cscs: false 면 CSC 목록을 뺀다
+    if not inbox:
+        lines.append('rectangle "%s" as PWR' % plab("\n".join(wrap_name(sysn + " 전원 인가", 24))))
+    for mm in models:
+        a = mm.d["csci"]["abbr"]
+        st = mm.d.get("startup") or {}
+        if st and not inbox:
+            lines.append('rectangle "%s" as P_%s' % (plab("\n".join(wrap_name(st["power"], 14))), a))
+        lines += _csci_box(mm, "F_" + a, power=inbox, cscs=layout.get("cscs", True))
+    ext = {}
+    for mm, f, _ in alone:
+        ext.setdefault(f["sw"], mm.sw_names.get(f["sw"], f["sw"]))
+    for s, n in ext.items():
+        lines.append('node "%s" as X_%s' % (plab("\n".join(wrap_name(n, 12))), s))
+    for mm in models:
+        a = mm.d["csci"]["abbr"]
+        st = mm.d.get("startup") or {}
+        if st and not inbox:
+            lines.append("PWR --> P_%s" % a)
+            lines.append("P_%s --> F_%s : %s" % (a, a, plab(st["label"])))
+    edges = {}                                                  # (앞, 뒤) 정렬 쌍 → {방향: [자료]}
+    order = []
+
+    def add(x, y, data, both):
+        k = tuple(sorted((x, y)))
+        if k not in edges:
+            edges[k] = {"fw": [], "bw": [], "both": []}
+            order.append(k)
+        edges[k]["both" if both else ("fw" if (x, y) == k else "bw")].append(data)
+
+    for a, f, b, g in pairs:
+        x, y = "F_%s" % a.d["csci"]["abbr"], "F_%s" % b.d["csci"]["abbr"]
+        if f["dir"] == "in" and g["dir"] != "both":
+            x, y = y, x
+        add(x, y, f.get("data") or f["port"], f["dir"] == "both" or g["dir"] == "both")
+    for mm, f, _ in alone:
+        c = "F_%s" % mm.d["csci"]["abbr"]
+        x, y = ("X_%s" % f["sw"], c) if f["dir"] == "in" else (c, "X_%s" % f["sw"])
+        add(x, y, f.get("data") or f["port"], f["dir"] == "both")
+    deg = {}
+    for k in order:
+        for n in k:
+            deg[n] = deg.get(n, 0) + 1
+    for k in order:                                            # 연결이 많은 쪽을 앞에 적는다 — 배치가 한 줄로 길게 늘어지지 않게(허브가 앞 단)
+        e = edges[k]
+        two = bool(e["both"]) or (bool(e["fw"]) and bool(e["bw"]))
+        a, b = k if deg[k[0]] >= deg[k[1]] else (k[1], k[0])
+        if two:
+            lines.append("%s <--> %s : %s" % (a, b, _join_data(e["fw"] + e["bw"] + e["both"])))
+        else:
+            src = k[0] if e["fw"] else k[1]
+            lines.append("%s %s %s : %s" % (a, "-->" if src == a else "<--", b, _join_data(e["fw"] or e["bw"])))
+    lines.append("@enduml")
+    return "\n".join(lines) + "\n", pairs, alone
+
+
+GRID_FILL = ["#A0A0A0", "#E8E8E8", "#FFFFFF"]     # SW 틀 · 전원/기동 · 구성 CSC (흑백 스타일이라 회색 단계로 나온다)
+
+
+def merge_edges(models):
+    """CSCI 쌍(과 이름만 있는 상대)마다 묶은 연결 — [{a, b, two, src, items: [(자료, 포트)]}] (그림 차례)."""
+    pairs, alone = merge_pairs(models)
+    edges, order = {}, []
+
+    def add(x, y, item, both):
+        k = tuple(sorted((x, y)))
+        if k not in edges:
+            edges[k] = {"fw": [], "bw": [], "both": []}
+            order.append(k)
+        edges[k]["both" if both else ("fw" if (x, y) == k else "bw")].append(item)
+
+    for a, f, b, g in pairs:
+        x, y = a.d["csci"]["abbr"], b.d["csci"]["abbr"]
+        if f["dir"] == "in" and g["dir"] != "both":
+            x, y = y, x
+        add(x, y, (f.get("data") or "", f["port"]), f["dir"] == "both" or g["dir"] == "both")
+    for mm, f, _ in alone:
+        c = mm.d["csci"]["abbr"]
+        x, y = (f["sw"], c) if f["dir"] == "in" else (c, f["sw"])
+        add(x, y, (f.get("data") or "", f["port"]), f["dir"] == "both")
+    out = []
+    for k in order:
+        e = edges[k]
+        two = bool(e["both"]) or (bool(e["fw"]) and bool(e["bw"]))
+        out.append({"a": k[0], "b": k[1], "two": two, "src": None if two else (k[0] if e["fw"] else k[1]),
+                    "items": e["fw"] + e["bw"] + e["both"]})
+    return out, pairs, alone
+
+
+def gen_merge_grid(models, layout, stem=MERGE_STEM):
+    """격자 배치 전체 실행 개념도(P-172) — layout.json EXEC_ALL.grid = [[SW 식별자 또는 '', …], …](행마다 왼→오).
+    SW 는 진한 틀(fills[0]) 안에 '전원 인가 → 기동' 상자(fills[1])와 구성 CSC 상자(fills[2]). 격자는 보이지 않는 선으로 잡고
+    인터페이스 선은 배치에 끼지 않는다(norank). labels false 면 선 글을 빼고(자료는 보고 merge.edges — 문서 표로) 선만 그린다."""
+    abbrs = [mm.d["csci"]["abbr"] for mm in models]
+    edges, pairs, alone = merge_edges(models)
+    names = {}
+    for mm, f, _ in alone:
+        names.setdefault(f["sw"], mm.sw_names.get(f["sw"], f["sw"]))
+    grid = layout["grid"]
+    placed = [x for row in grid for x in row if x]
+    want = set(abbrs) | set(names)
+    if set(placed) != want or len(placed) != len(set(placed)):
+        raise ModelError("layout EXEC_ALL.grid 는 SW %s 를 한 번씩 놓아야 한다(지금 %s)" % (sorted(want), placed))
+    fill = list(layout.get("fills") or GRID_FILL)
+    lab = layout.get("labels", True)
+
+    def node(x):
+        return ("P_%s" % x) if x in abbrs else ("X_%s" % x)
+
+    def frame(x):
+        return ("F_%s" % x) if x in abbrs else ("X_%s" % x)
+    lines = gen_header(stem, layout)
+    for mm in models:
+        a, st = mm.d["csci"]["abbr"], mm.d.get("startup") or {}
+        lines.append('rectangle "%s" as F_%s %s {' % (plab("\n".join(wrap_name("%s (%s)" % (mm.d["csci"]["name"], a), 22))), a, fill[0]))
+        pw = "%s → %s" % (st["power"], st["label"]) if st else "전원 인가"
+        lines.append('  rectangle "%s" as P_%s %s' % (plab("\n".join(wrap_name(pw, 12))), a, fill[1]))
+        lines.append("  rectangle C_%s %s [" % (a, fill[2]))
+        lines += ["  " + x for csc in mm.cscs() for x in wrap_name(csc["name"] + " CSC", 14)]
+        lines += ["  ]", "  P_%s -> C_%s" % (a, a), "}"]
+    for s, n in names.items():
+        lines.append('node "%s" as X_%s' % (plab("\n".join(wrap_name(n, 10))), s))
+    for r, row in enumerate(grid):
+        cells = [c for c in row if c]
+        for a, b in zip(cells, cells[1:]):
+            lines.append("%s -[hidden]right- %s" % (node(a), node(b)))
+        if r + 1 < len(grid):
+            nxt = grid[r + 1]
+            for c in range(min(len(row), len(nxt))):
+                if row[c] and nxt[c]:
+                    lines.append("%s -[hidden]down- %s" % (node(row[c]), node(nxt[c])))
+    for e in edges:
+        a, b = frame(e["a"]), frame(e["b"])
+        if e["two"]:
+            arr = "<-[norank]->"
+        elif e["src"] == e["a"]:
+            arr = "-[norank]->"
+        else:
+            a, b, arr = b, a, "-[norank]->"
+        txt = _join_data([d or p for d, p in e["items"]])
+        lines.append(("%s %s %s : %s" % (a, arr, b, txt)) if lab else ("%s %s %s" % (a, arr, b)))
+    lines.append("@enduml")
+    return "\n".join(lines) + "\n", pairs, alone
+
+
+def cmd_merge(paths, out, rep, profile=None, project_root=None, level="csc"):
     """팀원 모델(CSCI 마다 model.json)을 모아 전체 실행 개념도 한 장 — <out>/uml/EXEC_ALL.puml·img/EXEC_ALL.png·svg,
     보고 rep merge(짝·짝 없음·방향 어긋남·크기). 본문 상자는 세로(150×235 등) 또는 가로(돌린 쪽) 중 글자가 더 큰 쪽으로 잰다."""
     if len(paths) < 1:
@@ -1412,7 +1666,10 @@ def cmd_merge(paths, out, rep, profile=None, project_root=None):
         raise ModelError("uml/layout.json 을 읽지 못했다: %s" % e)
     lay = {"linetype": "polyline"}
     lay.update(layout)
-    text, pairs, alone = gen_merge(models, lay)
+    if level == "csci" and lay.get("grid"):
+        text, pairs, alone = gen_merge_grid(models, lay)
+    else:
+        text, pairs, alone = (gen_merge_csci if level == "csci" else gen_merge)(models, lay)
     shutil.copyfile(models[0].style, out / "uml" / "sdd_style.puml")
     (out / "uml" / (MERGE_STEM + ".puml")).write_text(text, encoding="utf-8")
     dirs = []
@@ -1425,7 +1682,9 @@ def cmd_merge(paths, out, rep, profile=None, project_root=None):
            "pairs": ["%s.%s ↔ %s.%s %s" % (a.d["csci"]["abbr"], f["csc"], b.d["csci"]["abbr"], g["csc"], f["port"])
                      for a, f, b, g in pairs],
            "alone": ["%s.%s → %s %s: %s" % (mm.d["csci"]["abbr"], f["csc"], f["sw"], f["port"], why) for mm, f, why in alone],
-           "direction": dirs, "puml": rel_or_abs(out / "uml" / (MERGE_STEM + ".puml"), models[0].root)}
+           "direction": dirs, "puml": rel_or_abs(out / "uml" / (MERGE_STEM + ".puml"), models[0].root), "level": level,
+           "edges": [{"a": e["a"], "b": e["b"], "dir": "both" if e["two"] else ("%s→%s" % (e["src"], e["b"] if e["src"] == e["a"] else e["a"])),
+                      "items": [list(x) for x in e["items"]]} for e in merge_edges(models)[0]] if level == "csci" else []}
     if len(profs) > 1:
         res["note"] = "모델의 프로파일이 다르다 %s — 첫 모델(%s)의 스타일·크기로 그린다" % (profs, models[0].prof["id"])
     rep["merge"] = res
@@ -1576,6 +1835,10 @@ def cmd_build(m, rep, out):
     L.append("%s %s" % ("#" * (n4 + 1), c["name"]))
     L.append(figure_line(m, root, sw_struct_stem(m), "%s 구성" % c["name"], problems))      # SW 구성 — CSCI → CSC·CSC 간 연동
     L.append(safe_text(ct["struct"]) if not empty(ct.get("struct")) else need_line("%s 구성 설명 문단" % c["name"]))
+    for s, k, key in csci_hand(m):                             # CSCI 단위 액티비티·시퀀스(P-172)
+        cap = "%s %s" % (c["name"], H["diagrams"][BASE_KIND[k]])
+        L.append(figure_line(m, root, s, cap, problems))
+        L.append(safe_text(ct[key]) if not empty(ct.get(key)) else need_line("%s 설명 문단" % cap))
     for csc in m.cscs():
         L.append("%s %s CSC" % ("#" * (n4 + 2), csc["name"]))
         for u in csc["csus"]:
@@ -1725,6 +1988,8 @@ def main(argv=None):
     ap.add_argument("--project-root", help="작업 프로젝트(기본: AI_PROJECT_ROOT 또는 모델/실행 프로젝트)")
     ap.add_argument("--out", help="build/all: doc-writer 명세(<이름>_spec.md, 저장소 안) · merge: 결과 폴더")
     ap.add_argument("--relayout", action="store_true", help="render: 저장된 배치(layout.json)도 겹치면 다시 고른다")
+    ap.add_argument("--level", choices=["csc", "csci"], default="csc",
+                    help="merge: csc = CSCI 틀 안 CSC 상자·CSC 사이 선(기본), csci = CSCI 상자 하나(안에 CSC 이름)·CSCI 쌍마다 묶은 선")
     ap.add_argument("--strict", action="store_true", help="작성 필요 또는 자동 고침 위험이 남으면 끝 코드 1")
     ap.add_argument("--strict-text", action="store_true", help="자동 고침 위험(build.autocorrect_risk)이 남으면 끝 코드 1")
     ap.add_argument("--profile", help="프로파일 id(document_templates/<id> 또는 스킬 templates/<id>) 또는 profile.json 경로")
@@ -1737,7 +2002,7 @@ def main(argv=None):
         elif a.cmd == "merge":
             if not a.model or not a.out:
                 raise ModelError("merge: --out <결과 폴더> 와 model.json 하나 이상이 필요하다")
-            rc = cmd_merge([a.model] + list(a.more or []), a.out, rep, a.profile, a.project_root)
+            rc = cmd_merge([a.model] + list(a.more or []), a.out, rep, a.profile, a.project_root, a.level)
             write_json(Path(a.out).resolve() / "sdd_uml_merge_report.json", rep)
         else:
             if a.more:

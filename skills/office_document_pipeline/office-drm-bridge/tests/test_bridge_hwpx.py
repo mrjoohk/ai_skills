@@ -610,6 +610,90 @@ class TestHwpxImages(Base):
         self.rejects(req("images", "reference/form.hwpx", {"out_dir": "output_docs/img"}), contains="이미 있다")
 
 
+class TestHwpxPdf(Base):
+    """pdf(drmHWP P-166): 한/글 문서의 열람용 PDF 사본 — 사용자가 한/글을 켜지 않고 본다. 보호 원본이면 PDF 도 보호본."""
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.root, "output_docs", "doc.hwpx"), "wb") as f:
+            f.write(b"BMS DocuRay....")
+
+    def pdf_runner(self, head=b"BMS DocuRay", rc=0):
+        def runner(cmd, timeout):
+            opts = {c.split("=", 1)[0]: c.split("=", 1)[1] for c in cmd if c.startswith("--") and "=" in c}
+            with open(opts["--out"], "wb") as f:
+                f.write(head + b"....")
+            with open(opts["--log"], "w", encoding="utf-8") as f:
+                f.write("# log\n")
+            runner.cmd, runner.timeout = cmd, timeout
+            return rc, "SECRET-BODY\nPDF x · 선두 DOCURAY · 쪽 3\n"
+        return runner
+
+    def test_default_out_next_to_source(self):
+        runner = self.pdf_runner()
+        res, _ = self.run_req(req("pdf", "output_docs/doc.hwpx", {}), runner)
+        self.assertEqual(res["status"], "ok", res)
+        self.assertEqual(runner.cmd[:4], [PY, self.scripts["hwpx"], "pdf", runner.cmd[3]])
+        self.assertIn("--protection=required", runner.cmd)
+        self.assertIn("--timeout=%d" % core.PDF_COM_TIMEOUT, runner.cmd)
+        self.assertEqual(runner.timeout, core.PDF_TIMEOUT_SEC)
+        self.assertIn("output_docs/doc.pdf", [o["path"] for o in res["outputs"]])
+        self.assertTrue(res["drm_signature"])
+        self.assertNotIn("SECRET-BODY", json.dumps(res, ensure_ascii=False))
+
+    def test_plaintext_pdf_of_protected_source_is_quarantined(self):
+        res, _ = self.run_req(req("pdf", "output_docs/doc.hwpx", {}), self.pdf_runner(b"%PDF-1.7"))
+        self.assertEqual(res["status"], "error", res)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "output_docs", "doc.pdf")))
+        self.assertTrue(any("_plaintext_out.pdf" in o["path"] for o in res["outputs"]))
+
+    def test_plaintext_pdf_allowed_by_request(self):                     # 사용자 지시 P-174 — 평문 열람용 사본을 남긴다
+        runner = self.pdf_runner(b"%PDF-1.7")
+        res, _ = self.run_req(req("pdf", "output_docs/doc.hwpx", {"plaintext": True}), runner)
+        self.assertEqual(res["status"], "ok", res)
+        self.assertIn("--allow-plaintext", runner.cmd)
+        self.assertTrue(os.path.exists(os.path.join(self.root, "output_docs", "doc.pdf")))
+        self.assertTrue(res["plaintext_outputs"])
+        self.assertIn("output_docs/doc.pdf", [o["path"] for o in res["outputs"]])
+        self.assertFalse(any("_plaintext_out" in o["path"] for o in res["outputs"]))
+        res, _ = self.run_req(req("pdf", "output_docs/doc.hwpx", {"plaintext": True, "out": "output_docs/bad.pdf"}, rid=RID2),
+                              self.pdf_runner(b"<html>"))             # 평문 허용이어도 PDF 가 아니면 격리
+        self.assertEqual(res["status"], "error", res)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "output_docs", "bad.pdf")))
+
+    def test_plain_source_pdf(self):
+        with open(os.path.join(self.root, "review_docs", "plain.hwpx"), "wb") as f:
+            f.write(b"PK\x03\x04....")
+        res, _ = self.run_req(req("pdf", "review_docs/plain.hwpx", {"out": "output_docs/plain.pdf"}), self.pdf_runner(b"%PDF-1.7"))
+        self.assertEqual(res["status"], "ok", res)
+        res, _ = self.run_req(req("pdf", "review_docs/plain.hwpx", {"out": "output_docs/plain2.pdf"}, rid=RID2),
+                              self.pdf_runner(b"<html>"))
+        self.assertEqual(res["status"], "error", res)
+        self.assertTrue(any("_unverified_out.pdf" in o["path"] for o in res["outputs"]))
+
+    def test_rejects(self):
+        for a, why in (({"out": "output_docs/x.hwpx"}, "확장자"), ({"out": "reference/x.pdf"}, "아래에만"),
+                       ({"out_dir": "output_docs/x"}, "허용하지")):
+            with self.subTest(a=a):
+                self.rejects(req("pdf", "output_docs/doc.hwpx", a), contains=why)
+        self.rejects(req("pdf", "reference/form.hwpx", {}), contains="아래에만")     # 기본 출력 = 원본 옆(reference) → 거절
+        self.rejects(req("pdf", "reference/doc.xlsx", {"out": "output_docs/x.pdf"}), contains="오피스")
+        with open(os.path.join(self.root, "output_docs", "doc.pdf"), "wb") as f:
+            f.write(b"%PDF-")
+        self.rejects(req("pdf", "output_docs/doc.hwpx", {}), contains="이미 있다")
+
+    def test_parses_with_hwpx_drm(self):
+        hw = os.path.join(core.SKILLS_DIR, "doc-writer", "backends", "hwp", "scripts")
+        if not os.path.isfile(os.path.join(hw, "hwpx_drm.py")):
+            self.skipTest("doc-writer hwp backend 없음")
+        sys.path.insert(0, hw)
+        import hwpx_drm
+        runner = self.pdf_runner()
+        self.run_req(req("pdf", "output_docs/doc.hwpx", {}), runner)
+        ns = hwpx_drm.build_parser().parse_args(runner.cmd[2:])
+        self.assertEqual((ns.cmd, ns.protection, ns.timeout), ("pdf", "required", core.PDF_COM_TIMEOUT))
+        self.assertTrue(ns.out.endswith("doc.pdf"))
+
+
 class FakePack:
     """figure_pack.py 흉내: --out-dir 에 all·figKK 보호본, --report 보고(캡션 글)를 만든다."""
     def __init__(self, rc=0, plain=(), unverified=()):
@@ -627,6 +711,224 @@ class FakePack:
             f.write("# 그림 꾸러미 보고 SECRET-BODY\n")
         line = "OK — %s" % opts["--out-dir"] if self.rc == 0 else "FAIL — 캡션 제목 다름 SECRET-BODY"
         return self.rc, "%s\n보고: %s\n" % (line, opts["--report"])
+
+
+def cover_cases(case, make):
+    """표지 그림 경로 거절 사례 — make(cover_picture 값) → 요청. 거절이면 도구를 부르지 않는다."""
+    for rel in ("bridge/quarantine/secret.png", ".git/x.png", "output_docs/x.exe"):
+        case.spec(rel, "x")
+    for cover, why in (({"file": "bridge/quarantine/secret.png", "size": [10, 10]}, "이 위치의 파일"),
+                       ({"file": ".git/x.png", "size": [10, 10]}, "이 위치의 파일"),
+                       ({"file": "output_docs/../bridge/quarantine/secret.png", "size": [10, 10]}, "이 위치의 파일"),
+                       ({"file": "../x.png", "size": [10, 10]}, "저장소 밖"),
+                       ({"file": "output_docs/x.exe", "size": [10, 10]}, "확장자"),
+                       ({"file": "output_docs/none.png", "size": [10, 10]}, "파일이 없다"),
+                       ({"file": "", "size": [10, 10]}, "경로 글자"), ({"size": [10, 10]}, "경로 글자"),
+                       ("output_docs/cover.png", "{file, size}"), ([], "{file, size}")):
+        with case.subTest(cover=cover):
+            case.rejects(make(cover), contains=why)
+
+
+class FakeMerge:
+    """merge_doc.py 흉내: --report 보고(제목 글자)와 --out 보호본을 만들고 결과 줄을 낸다."""
+    def __init__(self, protect=True, rc=0):
+        self.calls, self.protect, self.rc, self.timeouts = [], protect, rc, []
+
+    def __call__(self, cmd, timeout):
+        self.calls.append(cmd)
+        self.timeouts.append(timeout)
+        opts = {c.split("=", 1)[0]: c.split("=", 1)[1] for c in cmd if c.startswith("--") and "=" in c}
+        with open(opts["--report"], "w", encoding="utf-8") as f:
+            f.write("# 합치기 보고 SECRET-BODY\n")
+        self.parts_seen = open(opts["--parts"], encoding="utf-8").read() if os.path.isfile(opts["--parts"]) else None
+        if self.rc in (0, 1):
+            with open(opts["--out"], "wb") as f:
+                f.write((b"BMS DocuRay" if self.protect else b"PK\x03\x04") + b"....")
+        line = "OK — %s" % opts["--out"] if self.rc == 0 else "FAIL — 루트 문단이 기대와 다르다 SECRET-BODY"
+        return self.rc, "부분 SECRET-BODY: 루트 1~2\n%s\n보고: %s\n" % (line, opts["--report"])
+
+
+class TestHwpxMerge(InsertBase):
+    """merge(drmHWP D-120): 통합본 + 부분 목록(.json) → 새 파일. 부분 문서 경로·목록 위치·도구 지문을 본다."""
+    def setUp(self):
+        InsertBase.setUp(self)
+        self.mtool = os.path.join(self.runtime, "merge_doc.py")
+        with open(self.mtool, "w") as f:
+            f.write("# fake\n")
+        self.write_pin()
+        self.part("output_docs/parts/D5.hwpx")
+        self.parts_text = json.dumps({"parts": [{"file": "output_docs/parts/D5.hwpx",
+                                                 "start": {"text": "가 SW", "level": 2}, "end": None}]})
+        self.spec("output_docs/parts/merge.json", self.parts_text)
+
+    def part(self, rel, drm=True):
+        p = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write((b"BMS DocuRay" if drm else b"PK\x03\x04") + b"....")
+        return rel
+
+    def margs(self, **kw):
+        a = {"parts": "output_docs/parts/merge.json", "out": "output_docs/merged.hwpx"}
+        a.update(kw)
+        return a
+
+    def test_command_and_outputs(self):
+        res, rn = self.run_req(req("merge", "reference/form.hwpx", self.margs()), FakeMerge())
+        self.assertEqual(res["status"], "ok", res)
+        cmd = rn.calls[0]
+        self.assertEqual(cmd[:2], [PY, os.path.realpath(self.mtool)])
+        parts = [c for c in cmd if c.startswith("--parts=")][0][8:]
+        self.assertIn(os.path.join("bridge", "work", "%s_parts.json" % RID), parts)    # 검사한 목록의 사본
+        self.assertEqual(rn.parts_seen, self.parts_text)
+        self.assertFalse(os.path.exists(parts))
+        self.assertIn("--timeout=%d" % core.MERGE_COM_TIMEOUT, cmd)
+        self.assertEqual(rn.timeouts[0], core.MERGE_TIMEOUT_SEC)
+        paths = [o["path"] for o in res["outputs"]]
+        self.assertEqual(paths, ["bridge/quarantine/%s_merge_report.md" % RID, "output_docs/merged.hwpx"])
+        self.assertTrue(res["drm_signature"])
+        self.assertTrue(res["protection_required"])                                    # 부분 문서가 보호본
+        import hashlib
+        self.assertEqual(res["parts_sha256"], hashlib.sha256(self.parts_text.encode("utf-8")).hexdigest())
+        self.assertNotIn("SECRET-BODY", json.dumps(res, ensure_ascii=False))
+
+    def test_fail_and_plaintext(self):
+        res, _ = self.run_req(req("merge", "reference/form.hwpx", self.margs()), FakeMerge(rc=1))
+        self.assertEqual(res["status"], "error")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "output_docs", "merged.hwpx")))
+        res, _ = self.run_req(req("merge", "reference/form.hwpx", self.margs(out="output_docs/m2.hwpx")),
+                              FakeMerge(protect=False))
+        self.assertEqual(res["status"], "error")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "output_docs", "m2.hwpx")))
+
+    def test_restrictions(self):
+        for k in ("parts", "out"):
+            a = self.margs()
+            del a[k]
+            self.rejects(req("merge", "reference/form.hwpx", a), contains="필수")
+        self.spec("reference/m.json", self.parts_text)
+        self.rejects(req("merge", "reference/form.hwpx", self.margs(parts="reference/m.json")), contains="아래 목록만")
+        self.spec("output_docs/m.txt", self.parts_text)
+        self.rejects(req("merge", "reference/form.hwpx", self.margs(parts="output_docs/m.txt")), contains=".json")
+        self.spec("output_docs/bad.json", "{")
+        self.rejects(req("merge", "reference/form.hwpx", self.margs(parts="output_docs/bad.json")), contains="읽지 못했다")
+        for f, msg in (("../x.hwpx", "저장소 밖"), ("output_docs/parts/x.hwp", ".hwpx"), ("output_docs/none.hwpx", "없다")):
+            self.spec("output_docs/p.json", json.dumps({"parts": [{"file": f}]}))
+            self.rejects(req("merge", "reference/form.hwpx", self.margs(parts="output_docs/p.json")), contains=msg)
+        os.makedirs(os.path.join(self.root, "bridge", "x"), exist_ok=True)
+        self.part("bridge/x/p.hwpx")
+        self.spec("output_docs/p.json", json.dumps({"parts": [{"file": "bridge/x/p.hwpx"}]}))
+        self.rejects(req("merge", "reference/form.hwpx", self.margs(parts="output_docs/p.json")))
+
+    def test_cover_picture_path(self):
+        """부분 목록의 표지 그림 경로 — 저장소 안·bridge/·.git 밖의 있는 그림만(본문 그림과 같은 자리 규칙, P-190)."""
+        def listing(cover):
+            self.spec("output_docs/p.json", json.dumps(dict(json.loads(self.parts_text), cover_picture=cover)))
+            return req("merge", "reference/form.hwpx", self.margs(parts="output_docs/p.json"))
+        cover_cases(self, listing)
+        self.spec("output_docs/cover.png", "png")
+        res, rn = self.run_req(listing({"file": "output_docs/cover.png", "size": [10, 10]}), FakeMerge())
+        self.assertEqual(res["status"], "ok", res)
+
+    def test_tool_pin(self):
+        with open(self.mtool, "a") as f:
+            f.write("# changed\n")
+        self.rejects(req("merge", "reference/form.hwpx", self.margs()), contains="지문")
+
+class FakeFront:
+    """front_doc.py 흉내: --report 보고(목차 항목 글자)와 --out 결과를 만들고 결과 줄을 낸다."""
+    def __init__(self, protect=True, rc=0):
+        self.calls, self.protect, self.rc, self.timeouts = [], protect, rc, []
+
+    def __call__(self, cmd, timeout):
+        self.calls.append(cmd)
+        self.timeouts.append(timeout)
+        opts = {c.split("=", 1)[0]: c.split("=", 1)[1] for c in cmd if c.startswith("--") and "=" in c}
+        with open(opts["--report"], "w", encoding="utf-8") as f:
+            f.write("# 앞부분 보고 SECRET-BODY\n")
+        if self.rc in (0, 1):
+            with open(opts["--out"], "wb") as f:
+                f.write((b"BMS DocuRay" if self.protect else b"PK\x03\x04") + b"....")
+        line = "OK — %s" % opts["--out"] if self.rc == 0 else "FAIL — 목차 항목이 본문 제목과 다르다 SECRET-BODY"
+        return self.rc, "1.1. 적용범위 SECRET-BODY\n%s\n보고: %s\n" % (line, opts["--report"])
+
+
+class TestHwpxFront(InsertBase):
+    """front(drmHWP P-132 front_doc): 이미 쓴 문서 → 표지 그림·목차 3종을 채운 새 파일. 표지 출처 경로·도구 지문을 본다."""
+    def setUp(self):
+        InsertBase.setUp(self)
+        self.ftool = os.path.join(self.runtime, "front_doc.py")
+        with open(self.ftool, "w") as f:
+            f.write("# fake\n")
+        self.write_pin()
+        self.doc("output_docs/cover/표지.hwpx")
+
+    def doc(self, rel, drm=True):
+        p = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write((b"BMS DocuRay" if drm else b"PK\x03\x04") + b"....")
+        return rel
+
+    def fargs(self, **kw):
+        a = {"out": "output_docs/front.hwpx", "cover": "output_docs/cover/표지.hwpx"}
+        a.update(kw)
+        return a
+
+    def test_command_and_outputs(self):
+        res, rn = self.run_req(req("front", "reference/form.hwpx", self.fargs()), FakeFront())
+        self.assertEqual(res["status"], "ok", res)
+        cmd = rn.calls[0]
+        self.assertEqual(cmd[:3], [PY, os.path.realpath(self.ftool),
+                                   os.path.realpath(os.path.join(self.root, "reference", "form.hwpx"))])
+        self.assertIn("--cover=" + os.path.realpath(os.path.join(self.root, "output_docs", "cover", "표지.hwpx")), cmd)
+        self.assertIn("--timeout=%d" % core.FRONT_COM_TIMEOUT, cmd)
+        self.assertIn("--protection=required", cmd)                                    # 표지 출처가 보호본
+        self.assertNotIn("--no-toc", cmd)
+        self.assertEqual(rn.timeouts[0], core.FRONT_TIMEOUT_SEC)
+        paths = [o["path"] for o in res["outputs"]]
+        self.assertEqual(paths, ["bridge/quarantine/%s_front_report.md" % RID, "output_docs/front.hwpx"])
+        self.assertTrue(res["drm_signature"])
+        self.assertTrue(res["protection_required"])
+        self.assertNotIn("SECRET-BODY", json.dumps(res, ensure_ascii=False))
+
+    def test_toc_only_and_cover_only(self):
+        res, rn = self.run_req(req("front", "reference/form.hwpx", {"out": "output_docs/f1.hwpx"}), FakeFront())
+        self.assertEqual(res["status"], "ok", res)
+        self.assertFalse([c for c in rn.calls[0] if c.startswith("--cover")])
+        res, rn = self.run_req(req("front", "reference/form.hwpx", self.fargs(out="output_docs/f2.hwpx", no_toc=True)),
+                               FakeFront())
+        self.assertEqual(res["status"], "ok", res)
+        self.assertIn("--no-toc", rn.calls[0])
+
+    def test_fail_and_plaintext(self):
+        res, _ = self.run_req(req("front", "reference/form.hwpx", self.fargs()), FakeFront(rc=1))
+        self.assertEqual(res["status"], "error")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "output_docs", "front.hwpx")))
+        res, _ = self.run_req(req("front", "reference/form.hwpx", self.fargs(out="output_docs/f3.hwpx")),
+                              FakeFront(protect=False))
+        self.assertEqual(res["status"], "error")                                       # 보호가 필요한데 평문
+        self.assertFalse(os.path.exists(os.path.join(self.root, "output_docs", "f3.hwpx")))
+
+    def test_restrictions(self):
+        a = self.fargs()
+        del a["out"]
+        self.rejects(req("front", "reference/form.hwpx", a), contains="필수")
+        self.rejects(req("front", "reference/form.hwpx", {"out": "output_docs/f.hwpx", "no_toc": True}), contains="할 일")
+        for cov, msg in (("../x.hwpx", "저장소 밖"), ("output_docs/cover/x.hwp", ".hwpx"), ("output_docs/none.hwpx", "없다"),
+                         ("reference/form.hwpx", "같은 파일")):
+            self.rejects(req("front", "reference/form.hwpx", self.fargs(cover=cov)), contains=msg)
+        os.makedirs(os.path.join(self.root, "bridge", "x"), exist_ok=True)
+        self.doc("bridge/x/c.hwpx")
+        self.rejects(req("front", "reference/form.hwpx", self.fargs(cover="bridge/x/c.hwpx")))
+        self.rejects(req("front", "reference/form.hwpx", self.fargs(out="reference/f.hwpx")))
+        self.rejects(req("front", "reference/form.hwpx", self.fargs(bogus=1)), contains="허용하지 않는 인자")
+
+    def test_tool_pin(self):
+        with open(self.ftool, "a") as f:
+            f.write("# changed\n")
+        self.rejects(req("front", "reference/form.hwpx", self.fargs()), contains="지문")
+
 
 
 class TestHwpxFigpack(InsertBase):
@@ -1079,6 +1381,27 @@ class TestHwpxWrite(InsertBase):
         with open(os.path.join(self.root, "output_docs", "W", "W.hwpx"), "wb") as f:
             f.write(b"x")
         self.rejects(self.wreq(), contains="이미 있다")
+
+    def test_cover_picture_path(self):
+        """머리 cover_picture 경로 — 저장소 안·bridge/·.git 밖의 있는 그림만(본문 그림과 같은 자리 규칙, P-190)."""
+        def wspec(cover):
+            text = WRITE_SPEC.replace('"keys":', '"cover_picture": %s, "keys":' % json.dumps(cover), 1)
+            self.assertNotEqual(text, WRITE_SPEC)
+            self.spec("output_docs/W/W_spec.md", text)
+            return self.wreq()
+        cover_cases(self, wspec)
+        self.spec("output_docs/cover.png", "png")
+        res, rn = self.run_req(wspec({"file": "output_docs/cover.png", "size": [10, 10]}), FakeWrite())
+        self.assertEqual(res["status"], "ok", res)
+
+    def test_cover_picture_protected_requires_protection(self):
+        with open(os.path.join(self.root, "output_docs", "templates", "t.hwpx"), "wb") as f:
+            f.write(b"PK\x03\x04....")                              # 평문 템플릿 — 보호 표지 그림이면 결과도 보호 필수
+        for head, want in ((b"BMS DocuRay....", True), (b"\x89PNG....", False)):
+            with open(os.path.join(self.root, "output_docs", "cover.png"), "wb") as f:
+                f.write(head)
+            self.assertIs(core.check_cover(self.root, {"cover_picture": {"file": "output_docs/cover.png"}}), want)
+        self.assertIs(core.check_cover(self.root, {}), False)
 
     def test_missing_figure_is_left_to_writer(self):
         """없는 그림(크기 따옴표가 둥근 따옴표라 경로에 붙은 꼴 포함)은 작성기가 자리 표시로 둔다 — 브리지는 경로만 본다."""

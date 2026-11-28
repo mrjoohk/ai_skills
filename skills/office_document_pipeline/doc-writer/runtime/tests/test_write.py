@@ -2374,6 +2374,53 @@ class TestCaptions(Base):
                          [(self.caps()[1]["at"], "캡션 자리", "Bottom", "Top")])   # 표는 위로 옮겼고 그림만 알린다
         self.assertEqual(sum(1 for c in self.f.log if c[0] == "CaptionProperty"), 1)   # 그림에는 자리를 바꾸지 않는다
 
+    def frame_spec(self, fr):
+        import json
+        (self.tmp / "img").mkdir(exist_ok=True)
+        (self.tmp / "img" / "a.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+        return TestWrite.PIC_SPEC.replace('"out":', '"figure_frame": %s, "out":' % json.dumps(fr), 1)
+
+    def test_figure_frame_margins_and_caption_full(self):                     # P-174 그림 틀
+        spec = self.frame_spec({"margin_lr": 25, "caption_full": True})
+        r = self.run_write(self.plain(), spec)
+        self.assertTrue(r["ok"], r.get("error"))
+        fr = r["figure_frame"]
+        self.assertEqual((fr["targets"], fr["done"], fr["failed"], fr["error"], fr["checked"], fr["mismatch"]),
+                         (1, 1, [], None, 1, []))
+        objs = [o for o in wd.frame_objects(self.f.docs["doc.hwpx"]) if o["tag"] == "PICTURE" and o["caption"]]
+        self.assertEqual([(o["margin"], o["full"]) for o in objs], [((7087, 7087), "true")])
+        self.assertIn(("ShapeObjDialog", "PICTURE", 7087, 7087, 1), self.f.log)
+
+    def test_figure_frame_fit_width_reduces_margin(self):                     # 그림 100 mm, 폭 130 → 여백 15 mm
+        r = self.run_write(self.plain(), self.frame_spec({"margin_lr": 25, "fit_width": 130, "caption_full": True}))
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual((r["figure_frame"]["reduced"], r["figure_frame"]["mismatch"]), (1, []))
+        objs = [o for o in wd.frame_objects(self.f.docs["doc.hwpx"]) if o["tag"] == "PICTURE" and o["caption"]]
+        self.assertEqual([o["margin"] for o in objs], [(4252, 4252)])
+        self.assertEqual(wd.frame_margin({"margin_lr": 25, "fit_width": 90}, wd.mm_hu(100)), 0)
+        self.assertEqual(wd.frame_margin({"margin_lr": 25}, wd.mm_hu(150)), 7087)
+
+    def test_figure_frame_not_applied_is_not_saved(self):                     # 실행해도 문서에 없으면 저장 안 함
+        spec = self.frame_spec({"margin_lr": 25, "caption_full": True})
+        f = self.plain()
+        f.frame_mode = "ignore"
+        r = self.run_write(f, spec)
+        self.assertFalse(r["ok"])
+        self.assertIn("그림 틀", r["error"])
+        self.assertEqual(self.saves(), [])
+        f = self.plain()
+        f.frame_mode = "nofind"
+        r = self.run_write(f, spec)
+        self.assertFalse(r["ok"])
+        self.assertIn("FindCtrl", r["error"])
+
+    def test_figure_frame_spec_errors(self):
+        for fr in ({"margin_lr": 99}, {"margin_lr": True}, {"caption_full": "yes"}, {"x": 1}, {}, {"method": "z"},
+                   {"fit_width": 155}, {"margin_lr": 25, "fit_width": 10}):
+            with self.subTest(fr=fr):
+                with self.assertRaises(wd.SpecError):
+                    wd.parse_spec(self.frame_spec(fr))
+
     def test_table_without_caption_has_none(self):
         r = self.run_write(self.plain(), self.NOCAP)
         self.assertTrue(r["ok"], r.get("error"))
@@ -3564,6 +3611,29 @@ class TestLayout2(Base):
         self.assertAlmostEqual((w[1] + wd.CELL_LR) / (w[0] + wd.CELL_LR), 3, delta=0.05)   # 열 너비 비율(ColWidth = 너비 - 좌우 여백)
         with self.assertRaises(wd.SpecError):
             wd.parse_spec(spec.replace("표: 시험 항목\n", "열 너비: 1 2\n표: 시험 항목\n"))
+
+    def test_cell_classes_title_row(self):                                        # 격자 표 머리 줄 = 제목 셀(쪽이 넘어가면 반복)
+        rows = "".join("|  | f%d | [[c]]uint8 |\n" % k if k == 0 else "| ^^ | f%d | [[c]]uint8 |\n" % k for k in range(3))
+        tbl = ("열 너비: 1 3 2\n표: 데이터 요소\n| [[h]]데이터요소 | << | [[h]]형태 |\n|---|---|---|\n| 1. 묶음 | << | << |\n" + rows)
+        spec = self.spec().replace("표: 소프트웨어 목록\n| 이름 | 버전 |\n|---|---|\n| 가 | 1.0 |\n| 나 | 2.0 |\n", tbl)
+        on = spec.replace('"keys":', '"layout": {"table_header_row": true}, "keys":', 1)
+        blk = [b for b in wd.parse_spec(on)[1] if b["kind"] == "table"][0]
+        self.assertTrue(blk["header"] and wd.class_header(blk["cls"], blk.get("hmerges")))
+
+        def heads(n, text):
+            r = self.run_write(self.plain(), text.replace("out/doc.hwpx", "out/h%d.hwpx" % n))
+            self.assertTrue(r["ok"], r.get("error"))
+            self.assertEqual(r["check"]["table_format"], [])
+            el = [x for x in wd.ts.load(self.f.docs["h%d.hwpx" % n])[2] if x[0].startswith("s1.")][0][1]
+            return sorted((c.get("RowAddr"), c.get("ColAddr")) for c in el.iter("CELL") if c.get("Header") == "true")
+        self.assertEqual(heads(1, on), [("0", "0"), ("0", "2")])                   # 머리 줄(합친 칸 포함)만 제목 셀
+        no_row = on.replace("|---|---|---|\n", "", 1) if "|---|---|---|\n" in tbl else on
+        self.assertEqual(heads(2, no_row), [])                                     # 제목 줄(|---|)이 없는 격자 표는 예전대로
+        part = on.replace("[[h]]형태", "형태", 1)
+        self.assertEqual(heads(3, part), [])                                       # 머리 등급이 아닌 칸이 섞이면 제목 셀 없음
+        self.assertTrue(wd.class_header([["h", "", "t"]], [[0, 0, 2]]))
+        self.assertFalse(wd.class_header([["h", "", "t"]]))
+        self.assertFalse(wd.class_header([["c", "h"]]))
 
     def test_cell_picture(self):                                                  # P-114 — 표 칸 안 그림(예상 결과 화면)
         (Path(wd.ROOT) / "figs").mkdir(exist_ok=True)
