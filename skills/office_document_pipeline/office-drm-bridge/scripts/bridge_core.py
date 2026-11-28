@@ -5,17 +5,21 @@
 백엔드는 파일 확장자로 고른다: doc-writer의 office-reader/writer · hwp.
 임의 명령은 만들 수 없다.
 """
+import csv
 import hashlib
+import io
 import json
 import os
+import random
 import re
 import shutil
 import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 
-VERSION = "1.6"
+VERSION = "1.7"
 ID_RE = re.compile(r"^\d{6}_\d{6}_[0-9a-f]{4}$")
 CELL_RE = re.compile(r"^[A-Z]{1,3}[0-9]{1,7}$")
 OFFICE_EXT = {".xlsx", ".xlsm", ".xlsb", ".xls", ".docx", ".docm", ".doc",
@@ -29,10 +33,16 @@ TIMEOUT_SEC = 300
 TOP_KEYS = {"id", "op", "path", "args", "reason", "plan_ref", "created"}
 OFFICE_OPS = ("read", "search", "dump", "protect", "replace", "fill", "render")
 HWPX_OPS = ("inspect", "outline", "tables", "fields", "search", "verify", "fill", "replace", "insert", "figpack", "images",
-            "write", "sdd", "icd", "pdf", "merge", "front")
+            "write", "sdd", "icd", "pdf", "merge", "front", "publish")
 OPS = ("read", "search", "dump", "protect", "replace", "fill", "render", "purge",
        "inspect", "outline", "tables", "fields", "verify", "insert", "figpack", "images", "write", "sdd",
-       "icd", "pdf", "merge", "front")   # 모든 백엔드 연산의 합집합
+       "icd", "pdf", "merge", "front", "publish")   # 모든 백엔드 연산의 합집합
+NO_HWP_OPS = ("sdd", "icd", "publish")   # 한/글을 직접 띄우지 않는 hwpx 연산(publish 는 단계 요청이 각자 기다린다)
+HWP_WAIT_SEC = 3600                      # 한/글(Hwp.exe)이 켜져 있으면 실행하지 않고 닫히기를 기다리는 최대 시간(P1-2)
+HWP_WAIT_POLL = 5.0
+HWP_RETRY_WINDOW = 120                   # 이 안에 실패했고 그때 한/글이 켜져 있으면(확인과 실행 사이에 켬) 기다렸다가 한 번 다시 한다
+VERSION_RE = re.compile(r"^(.*)_r(\d{1,3})$")
+VERSION_TRIES = 99                       # publish new_version: _rN 을 몇 번까지 올려 볼지
 HWPX_EXT = {".hwpx", ".hwp"}
 HWPX_OUT_EXT = {".hwpx"}                 # 한/글 쓰기 결과는 HWPX 로만 저장된다
 PDF_EXT = {".pdf"}                       # pdf: 한/글 문서의 열람용 PDF 사본(사용자가 한/글을 켜지 않고 본다 — drmHWP P-166)
@@ -159,8 +169,15 @@ HWPX_ARGS = {
 
 for _op in ("protect", "replace", "fill"):
     ARGS[_op]["protection"] = ("choice", "preserve", "required")
-# write: path = 내용 명세(.md, output_docs·review_docs 아래). 출력·템플릿·표 서식은 명세 json 머리(out·template·table_style)
-HWPX_ARGS["write"] = {"no_pictures": ("bool",)}
+# write: path = 내용 명세(.md, output_docs·review_docs 아래). 출력·템플릿·표 서식은 명세 json 머리(out·template·table_style).
+# out 을 주면 머리의 out 대신 그 이름으로 쓴다(브리지가 넘기는 명세 사본의 머리만 바꾼다 — 명세 파일은 그대로, P1-2)
+HWPX_ARGS["write"] = {"no_pictures": ("bool",), "out": ("out",)}
+# publish(P1-2): 명세 하나로 write → front → (search → replace) → pdf 를 차례로 — 단계마다 보통 요청(id·결과·감사 기록)으로 돈다.
+# out = 최종 .hwpx(없으면 명세 머리 out), new_version(기본 참) = 이름이 이미 있으면 _rN 을 올려 새 판으로,
+# front(기본 참)·cover·no_toc = front 단계, replace = 쓴 뒤 바꿀 글자(키 → 값, search 를 먼저 한다), pdf(기본 참)·plaintext = pdf 단계
+HWPX_ARGS["publish"] = {"out": ("out",), "new_version": ("bool",), "front": ("bool",), "cover": ("str", 400),
+                        "no_toc": ("bool",), "replace": ("map",), "pdf": ("bool",), "plaintext": ("bool",),
+                        "no_pictures": ("bool",), "protection": ("choice", "preserve", "required")}
 # sdd: path = 설계 모델(model.json, output_docs·review_docs 아래). step all = gen·lint·render·check·build(명세 out), doctor = 환경 점검,
 # merge = path + models(나머지 model.json 목록)를 모아 전체 실행 개념도(merge_out 폴더 — EXEC_ALL 그림·보고, P-084)
 HWPX_ARGS["sdd"] = {"step": ("choice",) + SDD_STEPS, "profile": ("str", 64), "out": ("out",), "relayout": ("bool",),
@@ -498,11 +515,8 @@ def check_cover(root, head):
     return drm_signature(fig) is True
 
 
-def check_write(root, real):
-    """write 선행조건 → {spec_text, out, template, protection_required}. 명세(path)는 output_docs·review_docs 아래 UTF-8 .md,
-    json 머리의 template(.hwpx·.hwp·.package.zip)·table_style(.json)은 저장소 안 실제 파일, profile 은 설치된 이름 또는 저장소 안
-    .json, 그림 줄의 경로는 저장소 안·bridge/·.git 밖(있는 파일은 그림 확장자 — 없으면 작성기가 자리 표시), 머리 cover_picture 도
-    같은 자리(있어야 한다), out 은 output_docs·review_docs 아래 아직 없는 .hwpx."""
+def _read_spec(root, real):
+    """작성 명세(output_docs·review_docs 아래 UTF-8 .md) → (글, json 머리)."""
     if _top_dir(root, real) not in [_norm(d) for d in OUT_DIRS]:
         raise Reject("path: 작성 명세는 %s 아래 .md 만 쓸 수 있다" % ", ".join(OUT_DIRS))
     if os.path.getsize(real) > MAX_REQ_BYTES:
@@ -512,7 +526,26 @@ def check_write(root, real):
             text = f.read().decode("utf-8-sig")
     except (OSError, UnicodeDecodeError):
         raise Reject("path: 명세를 UTF-8 로 읽지 못했다")
-    head = _spec_head(text)
+    return text, _spec_head(text)
+
+
+def _set_head_out(text, out):
+    """명세 글의 첫 ```json 머리에서 out 만 바꾼 글(나머지 글자는 그대로)."""
+    m = re.search(r"```json[ \t]*\r?\n(.*?)\r?\n```", text, re.S)
+    head = json.loads(m.group(1))
+    head["out"] = out
+    return text[:m.start(1)] + json.dumps(head, ensure_ascii=False) + text[m.end(1):]
+
+
+def check_write(root, real, out=None):
+    """write 선행조건 → {spec_text, out, template, protection_required}. 명세(path)는 output_docs·review_docs 아래 UTF-8 .md,
+    json 머리의 template(.hwpx·.hwp·.package.zip)·table_style(.json)은 저장소 안 실제 파일, profile 은 설치된 이름 또는 저장소 안
+    .json, 그림 줄의 경로는 저장소 안·bridge/·.git 밖(있는 파일은 그림 확장자 — 없으면 작성기가 자리 표시), 머리 cover_picture 도
+    같은 자리(있어야 한다), out 은 output_docs·review_docs 아래 아직 없는 .hwpx. out 을 주면 머리 out 대신 쓰고, spec_text 는
+    머리 out 을 그 이름으로 바꾼 글이다(작성기가 받는 사본)."""
+    text, head = _read_spec(root, real)
+    if out is not None:
+        head["out"] = out
     tpl = _inside_file(root, head.get("template"), "template", HWPX_EXT | {".zip"})
     if not os.path.isfile(tpl):
         raise Reject("명세 template: 파일이 없다")
@@ -543,7 +576,71 @@ def check_write(root, real):
                 raise Reject("명세 그림: 허용되지 않은 확장자")
             if drm_signature(fig) is True:
                 required = True
+    if head["out"] != _spec_head(text).get("out"):
+        text = _set_head_out(text, head["out"])
     return {"spec_text": text, "out": out, "template": tpl, "protection_required": required}
+
+
+def _pattern_of(keys):
+    """search 검색어 글(split_patterns 의 거꾸로) — 쉼표·역슬래시를 '\\' 로 막는다."""
+    return ",".join(k.replace("\\", "\\\\").replace(",", "\\,") for k in keys)
+
+
+def _next_free(root, names, new_version):
+    """publish 출력 이름들 {단계: 저장소 기준 경로}. 하나라도 이미 있으면 new_version 일 때 모두의 줄기에 _rN 을 올려 다시 본다."""
+    def taken(d):
+        return any(os.path.lexists(os.path.join(root, p)) for p in d.values())
+    if not taken(names) or not new_version:
+        return names
+    final = names["final"][:-len(".hwpx")]
+    m = VERSION_RE.match(final)
+    base, n = (m.group(1), int(m.group(2))) if m else (final, 1)
+    for k in range(n + 1, n + 1 + VERSION_TRIES):
+        cand = {s: base + "_r%d" % k + p[len(final):] for s, p in names.items()}
+        if not taken(cand):
+            return cand
+    raise Reject("out: _r%d 까지 모두 이미 있다 — out 을 새 이름으로 준다" % (n + VERSION_TRIES))
+
+
+def check_publish(root, real, args):
+    """publish 선행조건 → 단계 계획. 출력 이름은 최종본(F = out 또는 명세 머리 out) 줄기에서 정한다:
+    write → F_본문.hwpx(front·replace 가 없으면 F), front → F_목차.hwpx(replace 가 없으면 F), replace → F, pdf → F 줄기.pdf.
+    모든 단계의 출력이 아직 없어야 한다(new_version 이면 _rN 을 올린다). 각 단계 요청은 돌 때 다시 검사한다."""
+    text, head = _read_spec(root, real)
+    final = args.get("out") if args.get("out") is not None else head.get("out")
+    if not isinstance(final, str) or not final.strip():
+        raise Reject("out: 최종 .hwpx 이름이 없다 — args.out 이나 명세 머리 out 을 준다")
+    final = final.strip().replace("\\", "/")
+    if os.path.splitext(final)[1].lower() not in HWPX_OUT_EXT:
+        raise Reject("out: 최종본은 .hwpx 여야 한다")
+    stem = final[:-len(".hwpx")]
+    front, rep, pdf = args.get("front", True), args.get("replace"), args.get("pdf", True)
+    if not front and (args.get("cover") or args.get("no_toc")):
+        raise Reject("front: front 가 거짓이면 cover·no_toc 를 줄 수 없다")
+    if rep and len(_pattern_of(rep)) > HWPX_ARGS["search"]["pattern"][1]:
+        raise Reject("replace: 키를 모은 검색어가 너무 길다(최대 %d자) — 나눠서 replace 를 따로 요청한다"
+                     % HWPX_ARGS["search"]["pattern"][1])
+    names = {"write": stem + ("_본문" if front or rep else "") + ".hwpx"}
+    if front:
+        names["front"] = stem + ("_목차" if rep else "") + ".hwpx"
+    if rep:
+        names["replace"] = stem + ".hwpx"
+    names["final"] = stem + ".hwpx"
+    if pdf:
+        names["pdf"] = stem + ".pdf"
+    names = _next_free(root, names, args.get("new_version", True))
+    w = check_write(root, real, out=names["write"])
+    for step in ("front", "replace", "pdf"):
+        if step in names:
+            _resolve_out(root, names[step], real, PDF_EXT if step == "pdf" else HWPX_OUT_EXT)
+    drm = False
+    if front:
+        _, drm = check_front(root, os.path.realpath(os.path.join(root, names["write"])), args)
+        check_tool(root, FRONT_SCRIPT, "front")
+    check_tool(root, WRITE_SCRIPT, "write")
+    check_tool(root, FAKE_SCRIPT, "write")
+    return {"names": names, "asked": stem + ".hwpx", "spec_rel": _rel(root, real),
+            "protection_required": w["protection_required"] or drm}
 
 
 def _write_report(out, no_pictures=False):
@@ -810,9 +907,9 @@ def validate_request(raw, name_id, root):
             raise Reject("icd: 같은 skills 폴더에 sdd-uml 스킬(그리기 엔진·jar)이 없다 — sdd-uml 을 함께 설치한다")
         plan["script"] = check_tool(root, ICD_SCRIPT, "icd")
         return req, plan
-    exts = SPEC_EXT if op == "write" else {".json"} if op == "sdd" else (HWPX_EXT if backend == "hwpx" else OFFICE_EXT)
+    exts = SPEC_EXT if op in ("write", "publish") else {".json"} if op == "sdd" else (HWPX_EXT if backend == "hwpx" else OFFICE_EXT)
     if os.path.splitext(src)[1].lower() not in exts:
-        raise Reject("path: 허용되지 않은 확장자" + (" — write 는 내용 명세 .md" if op == "write" else
+        raise Reject("path: 허용되지 않은 확장자" + (" — write·publish 는 내용 명세 .md" if op in ("write", "publish") else
                                                      " — sdd 는 설계 모델 model.json" if op == "sdd" else ""))
     if _top_dir(root, src) in [_norm(d) for d in BLOCKED_SRC_DIRS]:
         raise Reject("path: 이 위치의 파일은 입력으로 쓸 수 없다")
@@ -825,8 +922,13 @@ def validate_request(raw, name_id, root):
         plan["protection_required"] = False
         plan["script"] = check_tool(root, SDD_SCRIPT, "sdd")
         return req, plan
+    if op == "publish":
+        p = check_publish(root, src, clean)
+        plan["protection_required"] = plan["protection_required"] or p.pop("protection_required")
+        plan.update(p)
+        return req, plan
     if op == "write":
-        w = check_write(root, src)
+        w = check_write(root, src, out=clean.get("out"))
         plan["out"], plan["spec_text"] = w["out"], w["spec_text"]
         plan["protection_required"] = plan["protection_required"] or w["protection_required"]
         plan["script"] = check_tool(root, WRITE_SCRIPT, "write")
@@ -1079,6 +1181,69 @@ def default_runner(cmd, timeout):
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
 
+def hwp_running():
+    """한/글(Hwp.exe)이 떠 있는가 — doc-writer hwp_session.hwp_pids 와 같은 tasklist 조회. Windows 밖·조회 실패는 거짓."""
+    if sys.platform != "win32":
+        return False
+    try:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Hwp.exe", "/FO", "CSV", "/NH"], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, errors="replace", timeout=30).stdout
+    except Exception:
+        return False
+    return any(len(row) > 1 and row[0].lower() == "hwp.exe" for row in csv.reader(io.StringIO(out)))
+
+
+class HwpWaiter(object):
+    """한/글을 띄우는 연산 앞에서 Hwp.exe 가 닫히기를 기다린다(P1-2). 작성기는 한/글이 떠 있으면 사용자 문서를 지키려고
+    바로 멈추므로(종료코드 2), 사용자가 결과를 보려고 한/글을 켜 둔 동안 들어온 요청이 실패하지 않게 워커가 앞에서 기다린다.
+    max_wait <= 0 이면 기다리지 않는다(옛 동작). on_state(dict|None): 기다림 시작·끝을 워커 하트비트·콘솔에 알린다."""
+    def __init__(self, max_wait=HWP_WAIT_SEC, poll=HWP_WAIT_POLL, busy=None, sleep=None, clock=None, on_state=None):
+        self.max_wait, self.poll = max_wait, poll
+        self.busy = busy or hwp_running
+        self.sleep, self.clock = sleep or time.sleep, clock or time.time
+        self.on_state = on_state
+
+    def wait(self, rid, op):
+        """→ (실행해도 되는가, 기다린 초)."""
+        if self.max_wait <= 0:
+            return True, 0.0
+        start = self.clock()
+        told, ok = False, False
+        try:
+            while self.busy():
+                waited = self.clock() - start
+                if waited >= self.max_wait:
+                    return False, waited
+                if not told and self.on_state:
+                    self.on_state({"id": rid, "op": op, "state": "hwp_wait", "since": start, "max_wait": self.max_wait})
+                told = True
+                self.sleep(self.poll)
+            ok = True
+            return True, self.clock() - start
+        finally:
+            if told and self.on_state:
+                self.on_state({"id": rid, "op": op, "state": "running" if ok else "hwp_wait_timeout"})
+
+
+def run_tool(cmd, timeout, runner, waiter, res, rid, op, out_path=None):
+    """작성기·백엔드 한 번 실행. waiter 가 있으면(한/글을 띄우는 연산) 먼저 한/글이 닫히기를 기다리고, 빨리 실패했는데
+    그때 한/글이 떠 있으면(확인과 실행 사이에 켬) 출력이 없을 때만 다시 기다렸다가 한 번 더 한다. → (rc, out) | None(기다림 초과)."""
+    for attempt in (1, 2):
+        if waiter is not None:
+            ok, waited = waiter.wait(rid, op)
+            res["hwp_wait_sec"] = round(res.get("hwp_wait_sec", 0) + waited, 1)
+            if not ok:
+                return None
+        t0 = time.time()
+        rc, out = runner(cmd, timeout)
+        if rc == 0 or waiter is None or waiter.max_wait <= 0 or attempt == 2:
+            return rc, out
+        if time.time() - t0 > HWP_RETRY_WINDOW or (out_path and os.path.lexists(out_path)) or not waiter.busy():
+            return rc, out
+        res["hwp_retry"] = True
+    return rc, out
+
+
 def sha256_of(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -1214,8 +1379,80 @@ def audit(root, rec):
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
-def handle_request(root, raw, name_id, python, scripts, runner=default_runner, confirm=None):
-    """요청 1건을 처리해 결과 dict 를 돌려준다. 예외를 밖으로 내지 않는다."""
+def new_sub_id(root):
+    """publish 단계 요청 id — 보통 요청과 같은 꼴, 아직 쓰지 않은 것."""
+    b = os.path.join(root, "bridge")
+    while True:
+        rid = "%s_%04x" % (time.strftime("%y%m%d_%H%M%S"), random.randrange(0x10000))
+        if not any(os.path.lexists(os.path.join(b, d, rid + ".json")) for d in ("inbox", "outbox", "done")):
+            return rid
+
+
+def run_sub(root, parent, op, path, args, python, scripts, runner, waiter):
+    """publish 의 단계 하나를 보통 요청으로 처리한다 — 요청은 done/, 결과는 outbox/, 감사 기록 한 줄(워커 process_one 과 같다).
+    replace 의 search 선행조건도 이 기록을 본다."""
+    sid = new_sub_id(root)
+    r = {"id": sid, "op": op, "path": path, "args": args, "reason": "publish %s 의 %s 단계" % (parent["id"], op),
+         "plan_ref": ("publish %s: %s" % (parent["id"], parent.get("plan_ref", "")))[:300]}
+    raw = json.dumps(r, ensure_ascii=False).encode("utf-8")
+    sres = handle_request(root, raw, sid, python, scripts, runner, None, waiter)
+    sres["parent"] = parent["id"]
+    write_json_atomic(os.path.join(root, "bridge", "outbox", sid + ".json"), sres)
+    with open(os.path.join(root, "bridge", "done", sid + ".json"), "wb") as f:
+        f.write(raw)
+    audit(root, {"id": sid, "op": op, "status": sres["status"], "exit_code": sres.get("exit_code"), "parent": parent["id"],
+                 "req_sha256": hashlib.sha256(raw).hexdigest(), "path": path,
+                 "outputs": [o["path"] for o in sres.get("outputs", [])]})
+    return sres
+
+
+def run_publish(root, req, plan, res, python, scripts, runner, waiter):
+    """publish: write → front → (search → replace) → pdf. 한 단계가 실패하면 멈추고, 앞 단계 결과는 남긴다(지우기는 사용자)."""
+    a, names = plan["args"], plan["names"]
+    common = {"protection": a["protection"]} if "protection" in a else {}
+    res["names"] = dict(names)
+    res["steps"], res["outputs"] = [], []
+    steps = [("write", plan["spec_rel"], dict(common, out=names["write"], **({"no_pictures": True} if a.get("no_pictures") else {})))]
+    cur = names["write"]
+    if "front" in names:
+        fa = dict(common, out=names["front"])
+        fa.update({k: a[k] for k in ("cover", "no_toc") if k in a})
+        steps.append(("front", cur, fa))
+        cur = names["front"]
+    if "replace" in names:
+        steps.append(("search", cur, {"pattern": _pattern_of(a["replace"])}))
+        steps.append(("replace", cur, dict(common, map=a["replace"], out=names["replace"])))
+    if "pdf" in names:
+        steps.append(("pdf", names["final"], dict(common, out=names["pdf"], **({"plaintext": True} if a.get("plaintext") else {}))))
+    last = None
+    for op, path, args in steps:
+        if op == "replace":
+            args = dict(args, search_id=last["id"])
+        last = run_sub(root, req, op, path, args, python, scripts, runner, waiter)
+        res["steps"].append({"op": op, "id": last["id"], "status": last["status"], "exit_code": last.get("exit_code"),
+                             **({"hwp_wait_sec": last["hwp_wait_sec"]} if last.get("hwp_wait_sec") else {})})
+        res["outputs"] += [o for o in last.get("outputs", []) if o not in res["outputs"]]
+        res["hwp_wait_sec"] = round(res.get("hwp_wait_sec", 0) + last.get("hwp_wait_sec", 0), 1)
+        res["exit_code"] = last.get("exit_code")
+        if last["status"] != "ok":
+            res["status"] = "error"
+            res["notes"] = ["%s 단계에서 멈췄다(요청 %s — 결과 outbox/%s.json). 앞 단계 결과는 남아 있다: %s"
+                            % (op, last["id"], last["id"], ", ".join(s["op"] for s in res["steps"][:-1]) or "없음")]
+            return res
+    if last.get("plaintext_outputs"):
+        res["plaintext_outputs"] = True
+    fin = os.path.join(root, names["final"])
+    res["final"] = names["final"]
+    res["drm_signature"] = drm_signature(fin)
+    if names["final"] != plan["asked"]:
+        res["notes"] = ["%s 가 이미 있어 새 판 이름 %s 로 썼다" % (plan["asked"], names["final"])]
+    res["status"] = "ok"
+    return res
+
+
+def handle_request(root, raw, name_id, python, scripts, runner=default_runner, confirm=None, waiter=None):
+    """요청 1건을 처리해 결과 dict 를 돌려준다. 예외를 밖으로 내지 않는다.
+    waiter(HwpWaiter): 한/글을 띄우는 연산 앞에서 Hwp.exe 가 닫히기를 기다린다 — 없으면 바로 실행한다(시험·옛 동작)."""
     res = {"id": name_id, "status": "rejected", "worker_version": VERSION,
            "started": time.strftime("%Y-%m-%d %H:%M:%S")}
     req = None
@@ -1234,6 +1471,9 @@ def handle_request(root, raw, name_id, python, scripts, runner=default_runner, c
             return res
         hwpx = plan.get("backend") == "hwpx"
         res["protection_required"] = plan.get("protection_required", False)
+        if plan["op"] == "publish":
+            res["spec_sha256"] = sha256_of(plan["src"])
+            return run_publish(root, req, plan, res, python, scripts, runner, waiter)
         if hwpx:
             if plan["op"] == "icd":                              # path 가 폴더 — 그림 원본(*.puml) 묶음 지문
                 res["uml_sha"] = tree_sha(plan["src"], ".puml")
@@ -1263,7 +1503,17 @@ def handle_request(root, raw, name_id, python, scripts, runner=default_runner, c
                                     % os.path.basename(gate["result"])]
                     res["status"] = "error"
                     return res
-            rc, out = runner(built["cmd"], built.get("timeout") or (HWPX_TIMEOUT_SEC if hwpx else TIMEOUT_SEC))
+            ran = run_tool(built["cmd"], built.get("timeout") or (HWPX_TIMEOUT_SEC if hwpx else TIMEOUT_SEC), runner,
+                           waiter if hwpx and plan["op"] not in NO_HWP_OPS else None, res, name_id, plan["op"],
+                           plan.get("out"))
+            if ran is None:                                      # 한/글이 기다림 한도 내내 켜져 있었다 — 실행하지 않았다
+                res["outputs"] = [{"path": _rel(root, p), "bytes": os.path.getsize(p), "sha256": sha256_of(p)}
+                                  for p in built["outputs"] if p.endswith("_fake.json") and os.path.isfile(p)]
+                res["notes"] = ["한/글(Hwp.exe)이 %d초 동안 계속 켜져 있어 실행하지 않았다 — 한/글을 모두 닫고 다시 요청한다"
+                                % (waiter.max_wait if waiter else 0)]
+                res["status"] = "error"
+                return res
+            rc, out = ran
         finally:
             for p in built["cleanup"]:
                 if os.path.exists(p):

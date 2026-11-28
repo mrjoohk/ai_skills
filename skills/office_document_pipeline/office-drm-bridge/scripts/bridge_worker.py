@@ -39,7 +39,7 @@ def console_confirm(req, plan):
     return input(" 실행할까요? [y/N] ").strip().lower() == "y"
 
 
-def process_one(root, name, python, confirm, runner=core.default_runner, scripts=SCRIPTS):
+def process_one(root, name, python, confirm, runner=core.default_runner, scripts=SCRIPTS, waiter=None):
     inbox = os.path.join(root, "bridge", "inbox")
     full = os.path.join(inbox, name)
     rid = name[:-5]
@@ -56,7 +56,7 @@ def process_one(root, name, python, confirm, runner=core.default_runner, scripts
         res = {"id": rid, "status": "rejected", "notes": ["이미 처리된 id 다 (재사용 거부)"]}
         outp = os.path.join(root, "bridge", "outbox", rid + ".dup-%s.json" % digest[:6])
     else:
-        res = core.handle_request(root, raw, rid, python, scripts, runner, confirm)
+        res = core.handle_request(root, raw, rid, python, scripts, runner, confirm, waiter)
     core.write_json_atomic(outp, res)
     dest = os.path.join(done, rid + ".json")
     if os.path.exists(dest):
@@ -68,10 +68,11 @@ def process_one(root, name, python, confirm, runner=core.default_runner, scripts
     return res
 
 
-def heartbeat(root, seq, mode):
-    core.write_json_atomic(os.path.join(root, "bridge", "worker_alive.json"),
-                           {"pid": os.getpid(), "seq": seq, "ts": time.time(), "mode": mode,
-                            "version": core.VERSION})
+def heartbeat(root, seq, mode, state=None):
+    hb = {"pid": os.getpid(), "seq": seq, "ts": time.time(), "mode": mode, "version": core.VERSION}
+    if state:
+        hb["state"] = state                  # 처리 중인 요청·한/글 닫기 기다림(P1-2) — 클라이언트가 기다리는 동안 보여 준다
+    core.write_json_atomic(os.path.join(root, "bridge", "worker_alive.json"), hb)
 
 
 class Beater(object):
@@ -80,6 +81,7 @@ class Beater(object):
     def __init__(self, root, mode, interval=2.0):
         self.root, self.mode, self.interval = root, mode, interval
         self.seq = 0
+        self.state = None
         self._stop = threading.Event()
         self._t = threading.Thread(target=self._run, name="bridge-heartbeat", daemon=True)
 
@@ -87,7 +89,7 @@ class Beater(object):
         while not self._stop.is_set():
             self.seq += 1
             try:
-                heartbeat(self.root, self.seq, self.mode)
+                heartbeat(self.root, self.seq, self.mode, self.state)
             except OSError:
                 pass
             self._stop.wait(self.interval)
@@ -111,6 +113,8 @@ def main(argv=None):
     ap.add_argument("--retention-hours", type=float, default=24.0,
                     help="quarantine/work 의 평문 산출물 보존 시간(초과분 자동 삭제, 0=끔)")
     ap.add_argument("--once", action="store_true", help="대기 중인 요청만 처리하고 끝낸다(시험용)")
+    ap.add_argument("--hwp-wait", type=float, default=core.HWP_WAIT_SEC,
+                    help="한/글(Hwp.exe)이 켜져 있으면 닫히기를 기다리는 최대 초(기본 %d, 0=기다리지 않고 바로 실행)" % core.HWP_WAIT_SEC)
     opt = ap.parse_args(argv)
     try:
         sys.stdout.reconfigure(line_buffering=True, errors="replace")
@@ -163,11 +167,24 @@ def main(argv=None):
             print("  백엔드 %-18s 있음 · 지문 같음" % "icd(icd-writer)")
         except core.Reject as e:
             print("  백엔드 %-18s %s" % ("icd(icd-writer)", e))
-    print("  (한/글 요청은 Hwp.exe 가 떠 있으면 종료코드 2 로 거부된다 — 한/글을 닫아 둔다)")
+    if opt.hwp_wait > 0:
+        print("  한/글 요청은 Hwp.exe 가 켜져 있으면 닫힐 때까지 기다린다(최대 %d분) — 결과를 보려고 켠 한/글을 닫으면 이어서 실행한다"
+              % (opt.hwp_wait // 60))
+    else:
+        print("  (--hwp-wait 0: 한/글 요청은 Hwp.exe 가 떠 있으면 종료코드 2 로 거부된다 — 한/글을 닫아 둔다)")
     print("종료: Ctrl+C\n")
     confirm = console_confirm if opt.confirm else None
     last_purge = 0.0
     beater = Beater(root, mode)
+
+    def on_state(st):
+        beater.state = st
+        if st and st.get("state") == "hwp_wait":
+            print("   .. 한/글(Hwp.exe)이 켜져 있다 — 닫히기를 기다린다(%s %s, 최대 %d분)"
+                  % (st.get("op"), st.get("id"), st.get("max_wait", 0) // 60))
+        elif st and st.get("state") == "running":
+            print("   .. 한/글이 닫혔다 — 실행한다(%s %s)" % (st.get("op"), st.get("id")))
+    waiter = core.HwpWaiter(max_wait=opt.hwp_wait, on_state=on_state)
     try:
         beater.start()
         while True:
@@ -183,10 +200,13 @@ def main(argv=None):
                     break
                 print("[%s] 요청 %s" % (time.strftime("%H:%M:%S"), name))
                 try:
-                    res = process_one(root, name, sys.executable, confirm)
+                    beater.state = {"id": name[:-5], "state": "running"}
+                    res = process_one(root, name, sys.executable, confirm, waiter=waiter)
                     print("   -> %s (exit=%s)" % (res["status"], res.get("exit_code")))
                 except Exception as e:
                     print("   -> 처리 중 오류: %s: %s" % (type(e).__name__, e))
+                finally:
+                    beater.state = None
             if opt.once:
                 return 0
             time.sleep(opt.poll)

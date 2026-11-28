@@ -39,6 +39,7 @@ Windows 사용자는 실제 작업 프로젝트의 명령 프롬프트에서 스
 python .claude/skills/office-drm-bridge/scripts/bridge_client.py status
 python .claude/skills/office-drm-bridge/scripts/bridge_client.py submit --op inspect --path reference/document.hwpx --reason "문서 구조 확인" --plan-ref "현재 요청 범위" --wait 180
 python .claude/skills/office-drm-bridge/scripts/bridge_client.py submit --op write --path output_docs/DOC/DOC_spec.md --reason "명세로 문서 쓰기" --plan-ref "현재 요청 범위" --wait 5400
+python .claude/skills/office-drm-bridge/scripts/bridge_client.py submit --op publish --path output_docs/DOC/DOC_spec.md --args-json "{\"plaintext\": true}" --reason "명세로 문서 쓰기·목차·PDF" --plan-ref "현재 요청 범위" --wait 14400
 python .claude/skills/office-drm-bridge/scripts/bridge_client.py submit --op sdd --path output_docs/SDD/ABC/model.json --args-json "{\"step\": \"all\"}" --reason "SDD 4·5장 그림·명세" --plan-ref "현재 요청 범위" --wait 1800
 python .claude/skills/office-drm-bridge/scripts/bridge_client.py submit --op icd --path output_docs/ICD/MHS/uml --reason "ICD 그림 그리기·검사" --plan-ref "현재 요청 범위" --wait 1800
 ```
@@ -58,7 +59,8 @@ python .claude/skills/office-drm-bridge/scripts/bridge_client.py submit --op icd
 | 한글 | `figpack` | `out_dir`, `only`, `protection` |
 | 한글 | `images` | `out_dir` |
 | 한글 | `pdf` | `out`(선택 — 없으면 원본 옆 같은 이름 `.pdf`), `protection`, `plaintext` |
-| 내용 명세(.md) | `write` | `no_pictures`, `protection` (출력·템플릿·표 서식은 명세 json 머리) |
+| 내용 명세(.md) | `write` | `no_pictures`, `out`(선택 — 머리 out 대신), `protection` (출력·템플릿·표 서식은 명세 json 머리) |
+| 내용 명세(.md) | `publish` | `out`, `new_version`, `front`·`cover`·`no_toc`, `replace`, `pdf`·`plaintext`, `no_pictures`, `protection` |
 | SDD 설계 모델(model.json) | `sdd` | `step`(all·doctor·merge), `profile`, `out`(명세 `<이름>_spec.md`), `relayout`, `models`·`merge_out`(merge) |
 | ICD 그림 원본 폴더(uml) | `icd` | `templates`, `profile` |
 | 공통 | `purge` | `target_id` |
@@ -80,6 +82,41 @@ python .claude/skills/office-drm-bridge/scripts/bridge_client.py submit --op icd
 1. 검사한 명세 사본으로 **가짜 한/글 쓰기**(`runtime/fake_write.py --dummy`)를 먼저 돌린다. 판정이 하나라도 거짓이면 한/글을 띄우지 않고 `status=error`로 끝난다(`gate.failed`에 판정 이름). 템플릿 모형 일치(`template_modeled`)는 판정에서 빼고 결과에만 남긴다 — 명세에 `profile`이 없으면 템플릿 해시가 같은 설치 프로파일(프로젝트 `document_templates/*`, 스킬 `templates/*`)을 모형으로 고른다.
 2. 통과하면 `runtime/write_doc.py`를 실행한다(한/글 호출 하나 1800초, 쓰기 전체 3600초 — 가짜 쓰기 게이트 1800초를 더해 `--wait`를 넉넉히 준다). 저장 뒤 대조가 어긋나면 작성기가 저장하지 않는다(종료코드 1).
 3. 작성기가 출력 옆에 쓰는 보고(`<out>.write_report.md`)와 결과 md(`md/<이름>.md`)는 문서 글자가 들어 있어 `bridge/quarantine/<id>_write_report.md`·`<id>_write.md`로 옮긴다. 가짜 쓰기 판정은 `<id>_fake.json`이다.
+
+`out` 을 주면 머리의 `out` 대신 그 이름으로 쓴다. 브리지가 작성기에 넘기는 명세 사본의 머리만 바꾸고 명세 파일은 그대로 둔다.
+
+### publish — 명세 하나로 쓰기·목차·PDF 를 한 요청에
+
+`path` 는 `write` 와 같은 명세다. 워커가 아래 단계를 차례로 돌린다. 단계마다 보통 요청(새 id, `done/`·`outbox/`·감사 기록에 `parent`)으로 처리하므로, 단계별 검사와 격리 규칙은 그 연산과 같다.
+
+1. `write`
+2. `front`(기본 — `front: false` 면 뺀다. `cover`·`no_toc` 는 front 인자)
+3. `replace` 가 있으면 그 키로 `search` 를 한 뒤 `replace`
+4. `pdf`(기본 — `pdf: false` 면 뺀다. `plaintext`)
+
+- **이름**: 최종본 F 는 `out`(없으면 명세 머리 `out`)이다. 중간 결과는 남기며, 지우기는 사용자가 한다.
+
+  | 단계 | 출력 이름 |
+  |---|---|
+  | write | `F_본문.hwpx`(front·replace 가 없으면 F) |
+  | front | `F_목차.hwpx`(replace 가 없으면 F) |
+  | replace | F |
+  | pdf | F 와 같은 줄기의 `.pdf` |
+
+- **새 판**: 이 이름 가운데 하나라도 이미 있으면 모든 이름의 줄기에 `_rN` 을 붙이거나 올린다. 예를 들어 `ABC.hwpx` 는 `ABC_r2.hwpx`, `ABC_r3.hwpx` 는 `ABC_r4.hwpx` 가 된다. 이것이 `new_version` 의 기본값이고, `false` 면 거절한다. 결과의 `names` 에 정한 이름이, `notes` 에 바뀐 사실이 남는다.
+- **실패**: 한 단계가 실패하면 거기서 멈춘다(`status=error`). `notes` 에는 멈춘 단계와 그 요청 id 를 적고, 앞 단계 결과는 남긴다. 각 단계의 결과는 `steps[].id` 의 outbox 에 있다.
+- **check_pdf**: 클라이언트는 publish 가 성공하고 PDF 가 평문(`plaintext: true`)이면 deliverable-writer `check_pdf` 로 PDF 를 바로 본다(목차·표목차·그림목차 쪽, 남은 자리표시, 빈 쪽, 겹친 캡션). 오류가 있으면 끝 코드 5 이고, `--no-check` 로 건너뛴다. 보호 PDF 는 읽지 못하므로 건너뛴다고 알린다. 그래도 보고 전 화면 확인은 따로 한다.
+- **기다림**: `--wait` 는 각 단계 시간의 합(write 게이트·쓰기·front·pdf)에 한/글 기다림까지 넉넉히 준다.
+
+### 한/글이 켜져 있으면 기다린다
+
+작성기는 사용자 문서를 지키려고, 한/글(Hwp.exe)이 떠 있으면 바로 멈춘다(종료코드 2). 그래서 워커가 앞에서 기다린다.
+
+- **기다리는 연산**: 한/글을 띄우는 연산의 실행 직전에 Hwp.exe 가 닫히기를 기다린다. write 는 가짜 쓰기 게이트를 먼저 돌리고, 실제 쓰기 앞에서 기다린다. 기본은 최대 3600초이고, `--hwp-wait <초>` 로 바꾸며 0 이면 옛 동작이다.
+- **표시**: 기다리는 동안 워커 콘솔과 하트비트(`worker_alive.json` 의 `state: hwp_wait`)에 알린다. 기다리는 클라이언트는 그 사실을 한 번 출력한다.
+- **결과**: 결과의 `hwp_wait_sec` 가 기다린 시간이다. 한도까지 켜져 있으면 실행하지 않고 `status=error` 로 끝난다(한/글을 띄우지 않는다).
+- **다시 하기**: 확인과 실행 사이에 한/글을 켜서 빨리 실패하면 한 번 다시 한다. 120초 안에 실패했고, 출력이 없고, 그때 한/글이 떠 있을 때다. 이때 결과에 `hwp_retry` 가 남는다.
+- **안 기다리는 연산**: `sdd`·`icd` 는 한/글을 쓰지 않아 기다리지 않는다.
 
 ### sdd — SDD 4·5장 그림·검사·명세 (sdd-uml 스킬)
 
@@ -137,4 +174,4 @@ python .claude/skills/office-drm-bridge/scripts/bridge_client.py submit --op icd
 
 ## 실패 처리
 
-클라이언트 종료코드 4는 워커 정지, 3은 결과 대기 시간 초과다. 시간 초과 후에는 같은 작업을 재제출하기 전에 `bridge_client.py result <id>`로 기존 요청을 확인한다. `rejected`는 `notes`의 경로·인자·지문·검색 선행조건을 바로잡는다. `write`의 `gate.ok=false`는 quarantine의 `<id>_fake.json` 판정을 보고 명세를 고친다. 한글 backend의 종료코드·앱 충돌은 [세션 환경](references/session_environment.md)을 따른다.
+클라이언트 종료코드 4는 워커 정지, 3은 결과 대기 시간 초과, 5는 publish 는 끝났으나 check_pdf 가 오류를 찾은 것이다. 시간 초과 후에는 같은 작업을 재제출하기 전에 `bridge_client.py result <id>`로 기존 요청을 확인한다. `rejected`는 `notes`의 경로·인자·지문·검색 선행조건을 바로잡는다. `write`의 `gate.ok=false`는 quarantine의 `<id>_fake.json` 판정을 보고 명세를 고친다. 한글 backend의 종료코드·앱 충돌은 [세션 환경](references/session_environment.md)을 따른다.
