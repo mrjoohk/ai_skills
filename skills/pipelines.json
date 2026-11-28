@@ -340,7 +340,11 @@
     ],
     "deliverable-writer": [
       "runtime/check_pdf.py",
-      "runtime/check_spec.py"
+      "runtime/check_spec.py",
+      "runtime/new_spec.py",
+      "templates/common.md",
+      "templates/doc_types.json",
+      "templates/project_facts.example.json"
     ],
     "defense-proposal-writer": [
       "templates/overview.md",

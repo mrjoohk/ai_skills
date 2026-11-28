@@ -18,6 +18,6 @@ sdd-uml은 소스코드·분석 문서 → 설계 모델 → SDD 4·5장 PlantUM
 
 icd-writer는 프로젝트의 ICD 작성 규격대로 ICD 그림(구성도·망 구성도·송수신 절차·상태도)을 그리고 검사한다 — 그리기 엔진·lint 는 같은 skills 폴더의 sdd-uml 을 쓰고, 그림 견본·공통 스타일 templates/icd-v1/, 도구 runtime/(icd_render_check·icd_spec_sizes·struct2icd)을 싣는다. 규격·템플릿 명세·기준 대응표는 프로젝트에 둔다. Windows 그리기는 워커의 `icd`, 한/글 쓰기는 `write`. 설치는 `--pipeline icd`.
 
-deliverable-writer는 산출물 한/글 문서의 쓰기 전·뒤 검사를 맡는다 — 명세 검사 runtime/check_spec.py(공통 장 제목·캡션 표기·일자·참조), 평문 PDF 검사 runtime/check_pdf.py(목차·표목차·그림목차 쪽, 남은 자리표시, 빈 쪽, 겹친 캡션). 과제 값·문서 종류는 싣지 않고 표기 규칙은 규칙 json 으로 바꾼다. 산출물별 템플릿은 개발 중이다. `office-documents` 설치에 포함된다.
+deliverable-writer는 산출물 한/글 문서의 시작 명세(runtime/new_spec.py — 과제 값 project_facts.json + templates/common.md·doc_types.json → 표지·이력서·1·2장)와 쓰기 전·뒤 검사를 맡는다 — 명세 검사 runtime/check_spec.py(공통 장 제목·캡션 표기·일자·참조), 평문 PDF 검사 runtime/check_pdf.py(목차·표목차·그림목차 쪽, 남은 자리표시, 빈 쪽, 겹친 캡션). 과제 값·문서 종류는 싣지 않고 표기 규칙은 규칙 json 으로 바꾼다. 문서 종류별 본문 템플릿은 개발 중이다. `office-documents` 설치에 포함된다.
 
 [전체 스킬 목록](../../docs/skill-catalog.md) · [파이프라인 설치 정의](../pipelines.json)

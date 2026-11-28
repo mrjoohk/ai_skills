@@ -1,0 +1,113 @@
+"""new_spec — 공통 템플릿 + 문서 종류 + 과제 값 → 시작 명세(보기 과제 값, 실제 과제 값 없음)."""
+import datetime
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+import new_spec as ns  # noqa: E402
+import check_spec as cs  # noqa: E402
+
+TEMPLATES = os.path.join(HERE, "..", "..", "templates")
+TODAY = datetime.date(2025, 1, 2)
+
+
+def facts():
+    with open(os.path.join(TEMPLATES, "project_facts.example.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def head(text):
+    return json.loads(re.search(r"```json[ \t]*\r?\n(.*?)\r?\n```", text, re.S).group(1))
+
+
+class TestNewSpec(unittest.TestCase):
+    def test_srs_spec_passes_check_spec(self):
+        text, left, out = ns.new_spec(facts(), "SRS", today=TODAY)
+        self.assertEqual(left, [])
+        self.assertEqual(out, "output_docs/SRS/SRS_spec.md")
+        rep = cs.check_text(text)
+        self.assertEqual(rep["errors"], [])
+        self.assertEqual([w for w in rep["warnings"] if w["check"] != "빈 keys 값"], [])
+
+    def test_head_keys_slots_and_dates(self):
+        f = facts()
+        f["documents"]["SRS"]["revision"] = [["2025.03.04.", "Ver 1.0", "신규 작성", ""], ["2025.05.06.", "Ver 1.1", "개정", ""]]
+        h = head(ns.new_spec(f, "SRS", today=TODAY)[0])
+        k = h["keys"]
+        self.assertEqual(list(k), ns.KEY_ORDER)
+        self.assertEqual(k["{{문서번호}}"], "XX00000000SRS")
+        self.assertEqual(k["{{발행일자}}"], ["2025.03.04", "2025.03.04", "2025.05.06"])      # 표지 + 이력서 두 자리, 끝 마침표 뗌
+        self.assertEqual(len(k["{{결재일자}}"]), 4)
+        self.assertEqual(k["{{결재일자}}"][0], "2025. 03.")                                 # 결재란 꼴은 그대로
+        self.assertEqual(h["revision"]["rows"][1][0], "2025.05.06")
+        self.assertNotIn("front", h)
+        self.assertEqual(h["figure_frame"]["margin_lr"], 25)
+        self.assertEqual(h["out"], "output_docs/SRS/SRS_소프트웨어요구사항명세서.hwpx")
+
+    def test_common_part_is_the_same_for_every_type(self):
+        """1장의 적용범위·체계 개발 개요·관련 기관 표는 문서 종류가 달라도 같은 줄이다(문제 G). 2장은 only 거름으로 문서마다 다르다."""
+        def common(t):
+            text = ns.new_spec(facts(), t, today=TODAY)[0]
+            body = text.split("```", 2)[2].split("# 관련 문서")[0]
+            return [ln for ln in body.split("\n") if ln.startswith("|") and "{{절:" not in ln]
+        self.assertEqual(common("SRS"), common("SUM"))
+
+    def test_only_filter_and_test_doc_headings(self):
+        sss = ns.new_spec(facts(), "SSS", today=TODAY)[0]
+        sdd = ns.new_spec(facts(), "SDD", today=TODAY)[0]
+        self.assertNotIn("XX00000000SRS", sss.split("# 관련 문서")[1])                     # SSS 는 SRS 를 인용하지 않는다
+        self.assertIn("XX00000000SRS", sdd.split("# 관련 문서")[1])
+        atd = ns.new_spec(facts(), "ATD", today=TODAY)[0]
+        self.assertIn("## 시험대상품목 개요", atd)
+        self.assertIn("### 시험절차서 식별자", atd)
+        self.assertIn("## 정부문서", atd)                                                  # 2장 표기는 모든 문서가 같다(D-141)
+
+    def test_missing_values_become_need_lines(self):
+        f = facts()
+        del f["development"]["history"]
+        f["organizations"] = []
+        text, left, _ = ns.new_spec(f, "STD", today=TODAY)
+        self.assertIn("> 작성 필요: development.history", text)
+        self.assertIn("| 작성 필요 |  |  |  |", text)
+        self.assertEqual(left, [])
+        f["project"].pop("model_no")
+        text, left, _ = ns.new_spec(f, "STD", today=TODAY)
+        self.assertEqual(left, ["project.model_no"])
+        self.assertIn("채우지 않은 과제 값", [e["check"] for e in cs.check_text(text)["errors"]])
+
+    def test_document_override_and_unknown_type(self):
+        f = facts()
+        f["documents"]["SUM"] = {"name": "사용자지침서", "related_docs_columns": ["구분", "문서번호", "문서명", "발행처"]}
+        text = ns.new_spec(f, "SUM", today=TODAY)[0]
+        self.assertEqual(head(text)["keys"]["{{문서명}}"], "사용자지침서")
+        self.assertIn("| 구분 | 문서번호 | 문서명 | 발행처 |", text)
+        self.assertIn("| 훈령 및 지침 | - | 무기체계 소프트웨어 개발 및 관리 매뉴얼 | 방위사업청 |", text)
+        with self.assertRaises(ns.FactsError):
+            ns.new_spec(f, "XYZ")
+
+    def test_template_has_no_project_words(self):
+        for name in ("common.md", "doc_types.json"):
+            with open(os.path.join(TEMPLATES, name), encoding="utf-8") as fh:
+                t = fh.read()
+            for word in ("LAH", "MUM-T", "LMV", "리얼타임", "한국항공", "CT2303"):
+                self.assertNotIn(word, t, (name, word))
+
+    def test_cli_refuses_overwrite(self):
+        with tempfile.TemporaryDirectory() as d:
+            fp = os.path.join(d, "facts.json")
+            with open(fp, "w", encoding="utf-8") as fh:
+                json.dump(facts(), fh, ensure_ascii=False)
+            out = os.path.join(d, "SRS_spec.md")
+            self.assertEqual(ns.main(["--type", "srs", "--facts", fp, "--out", out]), 0)
+            self.assertEqual(ns.main(["--type", "SRS", "--facts", fp, "--out", out]), 2)
+            self.assertEqual(ns.main(["--type", "SRS", "--facts", fp, "--out", out, "--force"]), 0)
+            self.assertEqual(ns.main(["--list"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

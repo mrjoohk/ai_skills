@@ -6,7 +6,7 @@
     python check_spec.py <명세.md> [--rules 규칙.json] [--json 보고.json] [--quiet]
 
 판정
-  오류  json 머리 없음·깨짐 · 없는 캡션·절을 가리키는 {{표:}}·{{그림:}}·{{절:}}·{{쪽:}}·{{절쪽:}} 참조 · 같은 캡션 글자가 두 번(참조가 갈림)
+  오류  json 머리 없음·깨짐 · 채우지 않은 과제 값 ${…}(new_spec) · 없는 캡션·절을 가리키는 {{표:}}·{{그림:}}·{{절:}}·{{쪽:}}·{{절쪽:}} 참조 · 같은 캡션 글자가 두 번(참조가 갈림)
   경고  장 제목·절 제목·캡션의 표기 변형(예: '개 요' → '개요') · 절 제목과 어긋난 캡션(비정부문서 절의 '정부문서' 표)
         · 끝 마침표 일자 · figure_frame 없음 · 채우지 않은 <자리> · 빈 keys 값
   참고  '>' 미작성 줄 수(작성 필요로 보고됨)
@@ -37,6 +37,7 @@ FIG = re.compile(r"^\s*!\[([^\]]*)\]\(")
 REF = re.compile(r"\{\{(표|그림|절|쪽|절쪽):([^{}]*)\}\}")
 DATE_FULL = re.compile(r"(?<![\d.])(\d{4})\.(\d{1,2})\.(\d{1,2})(\.)?(?![\d])")
 DATE_MONTH = re.compile(r"(?<![\d.])(\d{4})\.(\d{1,2})\.(?![\d])")
+FACT_VAR = re.compile(r"\$\{[^{}\n]{1,80}\}")
 SLOT = re.compile(r"<(?!br>|/?[A-Za-z]+>)([^<>|\s][^<>|\n]{0,18}[^<>|\s]|[^<>|\s])>")   # 채우지 않은 <장비명> — <br>·태그·'< 제목 >' 은 아님
 
 
@@ -141,6 +142,10 @@ def check_text(text, rules=None):
                 warn.append({"check": "절 제목과 어긋난 캡션", "line": c["line"], "text": c["text"], "heading": under, "want": b})
             elif c["text"] == b and a in under and b not in under:
                 warn.append({"check": "절 제목과 어긋난 캡션", "line": c["line"], "text": c["text"], "heading": under, "want": a})
+    # 채우지 않은 과제 값(new_spec 의 ${경로}) — 그대로 쓰면 문서에 '${…}' 글자가 찍힌다
+    for no, ln in lines:
+        for m in FACT_VAR.finditer(ln):
+            err.append({"check": "채우지 않은 과제 값", "line": no, "text": m.group(0)})
     # 참조
     cap_names = {(c["kind"], c["text"]) for c in caps}
     head_names = {h["text"] for h in heads}
