@@ -27,7 +27,7 @@ def head(text):
 
 class TestNewSpec(unittest.TestCase):
     def test_srs_spec_passes_check_spec(self):
-        text, left, out = ns.new_spec(facts(), "SRS", today=TODAY)
+        text, left, out = ns.new_spec(facts(), "SRS", today=TODAY, type_templates=False)     # 공통부만 — 종류 템플릿의 <자리> 경고는 따로 본다
         self.assertEqual(left, [])
         self.assertEqual(out, "output_docs/SRS/SRS_spec.md")
         rep = cs.check_text(text)
@@ -52,7 +52,7 @@ class TestNewSpec(unittest.TestCase):
     def test_common_part_is_the_same_for_every_type(self):
         """1장의 적용범위·체계 개발 개요·관련 기관 표는 문서 종류가 달라도 같은 줄이다(문제 G). 2장은 only 거름으로 문서마다 다르다."""
         def common(t):
-            text = ns.new_spec(facts(), t, today=TODAY)[0]
+            text = ns.new_spec(facts(), t, today=TODAY, type_templates=False)[0]
             body = text.split("```", 2)[2].split("# 관련 문서")[0]
             return [ln for ln in body.split("\n") if ln.startswith("|") and "{{절:" not in ln]
         self.assertEqual(common("SRS"), common("SUM"))
@@ -108,8 +108,59 @@ class TestNewSpec(unittest.TestCase):
         with self.assertRaises(ns.FactsError):
             ns.new_spec(f, "XYZ")
 
+    def test_type_templates_fill_identifier_and_body(self):
+        """문서 종류 템플릿(SSS·SRS·HRS·SUM)이 있으면 식별자 절과 3장부터를 채운다 — 명세 검사 오류 0."""
+        for t in ("SSS", "SRS", "HRS", "SUM"):
+            text, left, _ = ns.new_spec(facts(), t, today=TODAY)
+            self.assertEqual(left, [], t)
+            self.assertNotIn("문서 종류 템플릿 templates/", text, t)               # 식별자 절이 작성 필요로 남지 않았다
+            rep = cs.check_text(text)
+            self.assertEqual(rep["errors"], [], (t, rep["errors"][:3]))
+        sss = ns.new_spec(facts(), "SSS", today=TODAY)[0]
+        self.assertIn("### 보기 통제기(BCU)", sss)                                   # 부체계마다 절(each)
+        self.assertIn("### 보기 시현기(BDU)", sss)
+        self.assertIn("| S-BGS-BDU-1 |", sss)
+        self.assertIn("| 1 | BGS | Bogi System(보기 체계) |", sss)                    # 순번 칸(#)
+        hrs = ns.new_spec(facts(), "HRS", today=TODAY)[0]
+        self.assertNotIn("Use Case", hrs)
+        self.assertIn("R-AAA-HFR-001", hrs)
+        stub = ns.new_spec(facts(), "SDD", today=TODAY)[0]                         # 종류 템플릿이 없으면 장 뼈대
+        self.assertIn("> 작성 필요: 이 문서의 식별자 부여 규칙", stub)
+
+    def test_each_without_items_gives_slots(self):
+        f = facts()
+        del f["subsystems"]
+        text = ns.new_spec(f, "SSS", today=TODAY)[0]
+        self.assertIn("> 작성 필요: subsystems", text)
+        self.assertIn("### <name>(<abbr>)", text)
+        self.assertEqual(cs.check_text(text)["errors"], [])
+
+    def test_blank_facts_make_a_template_without_project_values(self):
+        with open(os.path.join(TEMPLATES, "project_facts.blank.json"), encoding="utf-8") as fh:
+            blank = json.load(fh)
+        ex = facts()
+        words = {ex["project"][k] for k in ("title", "system", "system_code", "org")} | {"라마바", "가나다", "BCU"}
+        for t in ("SSS", "SRS", "HRS", "SUM"):
+            text, left, _ = ns.new_spec(blank, t, today=TODAY)
+            self.assertEqual(left, [], t)
+            self.assertEqual(cs.check_text(text)["errors"], [], t)
+            for w in words:
+                self.assertNotIn(w, text, (t, w))
+
+    def test_template_body_has_no_straight_quotes(self):
+        """한/글이 곧은 따옴표를 둥근 따옴표로 자동 고쳐 쓴 뒤 대조가 어긋난다(P-212 실측) — 템플릿 본문은 ‘ ’ “ ” 로 쓴다."""
+        for name in [n for n in os.listdir(TEMPLATES) if n.endswith(".md")]:
+            with open(os.path.join(TEMPLATES, name), encoding="utf-8") as fh:
+                for no, ln in enumerate(fh, 1):
+                    if ln.startswith("%%") or ln.lstrip().startswith("!["):
+                        continue
+                    self.assertNotIn("'", ln, (name, no))
+                    self.assertNotIn('"', ln, (name, no))
+
     def test_template_has_no_project_words(self):
-        for name in ("common.md", "doc_types.json"):
+        names = [n for n in os.listdir(TEMPLATES) if n.endswith(".md")] + ["doc_types.json", "project_facts.blank.json"]
+        self.assertGreaterEqual(len(names), 6)
+        for name in names:
             with open(os.path.join(TEMPLATES, name), encoding="utf-8") as fh:
                 t = fh.read()
             for word in ("LAH", "MUM-T", "LMV", "리얼타임", "한국항공", "CT2303"):

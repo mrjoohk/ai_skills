@@ -37,6 +37,18 @@ class FactsError(ValueError):
     pass
 
 
+class Slot(dict):
+    """값이 없는 되풀이 항목 — 어떤 키든 '<키>' 자리 글자를 준다(check_spec 이 채우지 않은 자리로 알린다)."""
+    def __contains__(self, k):
+        return True
+
+    def __getitem__(self, k):
+        return "<%s>" % k
+
+    def get(self, k, default=None):
+        return "<%s>" % k
+
+
 def date_clean(v):
     """'2023.04.12.' → '2023.04.12', '2026.10.' → '2026.10' (공통 표기 — 끝 마침표 없음). 결재란 '2024. 10.' 은 그대로."""
     if not isinstance(v, str):
@@ -128,7 +140,7 @@ def expand_line(kind, arg, ctx, doc_type):
         ks = keys.split("|")
         if not val:
             return ["| %s |" % " | ".join([NEED] + [""] * (len(ks) - 1))]
-        return ["| %s |" % " | ".join(cell(r.get(k)) for k in ks) for r in val]
+        return ["| %s |" % " | ".join(str(n) if k == "#" else cell(r.get(k)) for k in ks) for n, r in enumerate(val, 1)]
     if not val:
         return [need("%s — project_facts.json 에 채운다" % path)]
     if kind == "list":
@@ -160,17 +172,64 @@ def chapters(doc):
     return out[:-1]
 
 
-def render(template_text, ctx, doc, doc_type):
+PART = re.compile(r"^%%\[(\w+)\]\s*$")
+EACH = re.compile(r"^\$\{each:([^{}:\s]+)\}$")
+
+
+def type_parts(text):
+    """문서 종류 템플릿 templates/<종류>.md → {'identifier': 글, 'body': 글}. '%%[이름]' 줄이 부분을 나눈다."""
+    parts, cur = {}, None
+    for ln in (text or "").splitlines():
+        m = PART.match(ln)
+        if m:
+            cur = m.group(1)
+            parts[cur] = []
+            continue
+        if cur:
+            parts[cur].append(ln)
+    return {k: "\n".join(v) for k, v in parts.items()}
+
+
+def render(template_text, ctx, doc, doc_type, parts=None, _depth=0):
+    parts = parts or {}
     out = []
-    for ln in template_text.splitlines():
+    lines = template_text.splitlines()
+    k = 0
+    while k < len(lines):
+        ln = lines[k]
+        k += 1
         if ln.startswith("%%"):
             continue
         s = ln.strip()
+        me = EACH.match(s)
+        if me:                                              # ${each:경로} … ${end} — 목록 항목마다 되풀이(${item.키})
+            block = []
+            while k < len(lines) and lines[k].strip() != "${end}":
+                block.append(lines[k])
+                k += 1
+            k += 1
+            items = get(ctx, me.group(1))
+            if not items:
+                out.append(need("%s — project_facts.json 에 채운다(항목마다 아래 절이 하나씩 생긴다)" % me.group(1)))
+                items = [Slot()]
+            for it in items:
+                sub = dict(ctx, item=it)
+                out += render("\n".join(block), sub, doc, doc_type, parts, _depth + 1).rstrip("\n").split("\n") + [""]
+            continue
         if s == "${summary}":
             out += summary_rows(doc)
             continue
-        if s == "${chapters}":
-            out += chapters(doc)
+        if s == "${identifier}":                            # 1.3 의 식별자 절 본문 — 문서 종류 템플릿, 없으면 작성 필요
+            if parts.get("identifier") and _depth == 0 and not parts.get("_in"):
+                out += render(parts["identifier"], ctx, doc, doc_type, parts, 1).rstrip("\n").split("\n")
+            else:
+                out.append(need("이 문서의 식별자 부여 규칙과 구분표 — 문서 종류 템플릿 templates/%s.md 의 %%%%[identifier]" % doc_type))
+            continue
+        if s == "${chapters}":                              # 3장부터 — 문서 종류 템플릿 본문, 없으면 장 뼈대
+            if parts.get("body") and _depth == 0 and not parts.get("_in"):
+                out += render(parts["body"], ctx, doc, doc_type, parts, 1).rstrip("\n").split("\n")
+            else:
+                out += chapters(doc)
             continue
         m = LINE_DIR.match(s)
         if m:
@@ -243,8 +302,9 @@ def build_head(facts, doc, over, doc_type, out_hwpx):
     return head
 
 
-def new_spec(facts, doc_type, template_text=None, types=None, spec_path=None, today=None, info=None):
+def new_spec(facts, doc_type, template_text=None, types=None, spec_path=None, today=None, info=None, type_templates=True):
     """→ (명세 글, 채우지 못한 과제 값 목록, 기본 출력 경로). info(dict)를 주면 asks(참조할지 물어볼 관련 문서 후보)를 채운다."""
+    types_dir_ok = type_templates
     types = types or json.loads((TEMPLATES / "doc_types.json").read_text(encoding="utf-8"))
     template_text = template_text if template_text is not None else (TEMPLATES / "common.md").read_text(encoding="utf-8")
     doc, over = doc_values(types, facts, doc_type)
@@ -255,7 +315,9 @@ def new_spec(facts, doc_type, template_text=None, types=None, spec_path=None, to
     ctx["doc"] = doc
     doc["purpose"] = fill(doc.get("purpose", ""), ctx)
     head = build_head(facts, doc, over, doc_type, out_hwpx)
-    body = render(template_text, ctx, doc, doc_type)
+    tp = TEMPLATES / ("%s.md" % doc_type)
+    parts = type_parts(tp.read_text(encoding="utf-8")) if (types_dir_ok and tp.is_file()) else {}
+    body = render(template_text, ctx, doc, doc_type, parts)
     when = (today or datetime.date.today()).isoformat()
     top = ["# %s(%s) — 내용 명세 (deliverable-writer new_spec)" % (doc.get("name"), doc_type), "",
            "- 만든 날 %s · 과제 값 `project_facts.json` · 공통 템플릿 v1 · 문서 종류 %s. 공통부(표지·이력서·1·2장)는 과제 값 파일을 고쳐 다시 만든다." % (when, doc_type),

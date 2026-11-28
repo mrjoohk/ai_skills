@@ -344,7 +344,12 @@
       "runtime/new_spec.py",
       "templates/common.md",
       "templates/doc_types.json",
-      "templates/project_facts.example.json"
+      "templates/project_facts.example.json",
+      "templates/project_facts.blank.json",
+      "templates/SSS.md",
+      "templates/SRS.md",
+      "templates/HRS.md",
+      "templates/SUM.md"
     ],
     "defense-proposal-writer": [
       "templates/overview.md",

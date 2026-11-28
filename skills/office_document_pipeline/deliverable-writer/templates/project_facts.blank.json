@@ -1,0 +1,325 @@
+{
+ "schema": "deliverable-writer/project-facts/1",
+ "note": "빈 템플릿용 — 모든 과제 값이 자리 글자(〈…〉)다 — 표지 키 값에 '<' '>' 를 쓰면 한/글 바꾸기·HWPML 대조가 깨질 수 있어 낫표 꺾쇠를 쓴다. 이 값으로 만든 명세는 과제 값이 없는 '빈 템플릿' 문서가 된다(writer 경로만 프로젝트에 맞춘다).",
+ "project": {
+  "title": "〈과제명〉",
+  "system": "〈체계명〉",
+  "system_abbr": "〈체계 약어(영문 이름)〉",
+  "system_code": "〈체계 약어〉",
+  "system_eng": "〈체계 영문명〉",
+  "model_no": "〈모델번호〉",
+  "system_version": "〈버전번호〉",
+  "org": "〈작성기관〉",
+  "doc_number_prefix": "〈문서번호 머리〉"
+ },
+ "writer": {
+  "template": "〈한/글 템플릿 .hwpx〉",
+  "figure_frame": {
+   "margin_lr": 25,
+   "fit_width": 155,
+   "caption_full": true
+  },
+  "key_slots": {
+   "{{발행일자}}": 3,
+   "{{작성자}}": 1,
+   "{{검토자}}": 2,
+   "{{승인자}}": 1,
+   "{{결재일자}}": 4
+  },
+  "spec_dir": "output_docs/{type}",
+  "revision_title": "제·개정 이력서"
+ },
+ "people": {
+  "author": [
+   "〈작성자〉"
+  ],
+  "reviewer": [
+   "〈검토자〉",
+   ""
+  ],
+  "approver": [
+   "〈승인자〉"
+  ]
+ },
+ "development": {
+  "investor": "〈개발비 투자주체〉",
+  "performer": "〈연구개발 수행주체〉",
+  "period": "〈개발 기간〉",
+  "fielding": "〈전력화〉",
+  "overview": [
+   "〈체계 개요 문단〉"
+  ],
+  "history": [
+   "〈일자 : 경위〉"
+  ],
+  "site": [
+   "〈운용 사이트〉"
+  ]
+ },
+ "organizations": [
+  {
+   "role": "〈구분〉",
+   "name": "〈기관〉",
+   "dept": "〈부서〉",
+   "duties": [
+    "〈내용〉"
+   ]
+  }
+ ],
+ "subsystems": [
+  {
+   "name": "〈부체계명〉",
+   "abbr": "〈부체계 약어〉",
+   "eng": "〈부체계 영문명〉"
+  }
+ ],
+ "equipment": [
+  {
+   "name": "〈장비명〉",
+   "abbr": "〈식별자〉",
+   "eng": "〈영문명〉",
+   "software": "〈운용 소프트웨어〉",
+   "note": ""
+  }
+ ],
+ "glossary": [
+  {
+   "term": "〈용어/약어〉",
+   "desc": "〈설명〉"
+  }
+ ],
+ "related_documents": {
+  "government": [
+   {
+    "category": "훈령 및 지침",
+    "number": "-",
+    "title": "무기체계 소프트웨어 개발 및 관리 매뉴얼",
+    "version": "-",
+    "date": "〈개정일자〉",
+    "publisher": "방위사업청"
+   }
+  ],
+  "non_government": [
+   {
+    "category": "〈구분〉",
+    "number": "〈문서번호〉",
+    "title": "〈문서명〉",
+    "version": "〈버전〉",
+    "date": "〈개정일자〉",
+    "publisher": "〈발행처〉"
+   }
+  ]
+ },
+ "documents": {
+  "SSS": {
+   "number": "〈문서번호〉",
+   "version": "〈버전〉",
+   "established": "〈제정일자〉",
+   "revised": "〈개정일자〉",
+   "issued": "〈발행일자〉",
+   "revision": [
+    [
+     "〈일자〉",
+     "〈버전〉",
+     "〈제·개정 내용〉",
+     ""
+    ]
+   ],
+   "approval_dates": [
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "SRS": {
+   "number": "〈문서번호〉",
+   "version": "〈버전〉",
+   "established": "〈제정일자〉",
+   "revised": "〈개정일자〉",
+   "issued": "〈발행일자〉",
+   "revision": [
+    [
+     "〈일자〉",
+     "〈버전〉",
+     "〈제·개정 내용〉",
+     ""
+    ]
+   ],
+   "approval_dates": [
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "HRS": {
+   "number": "〈문서번호〉",
+   "version": "〈버전〉",
+   "established": "〈제정일자〉",
+   "revised": "〈개정일자〉",
+   "issued": "〈발행일자〉",
+   "revision": [
+    [
+     "〈일자〉",
+     "〈버전〉",
+     "〈제·개정 내용〉",
+     ""
+    ]
+   ],
+   "approval_dates": [
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "SDD": {
+   "number": "〈문서번호〉",
+   "version": "〈버전〉",
+   "established": "〈제정일자〉",
+   "revised": "〈개정일자〉",
+   "issued": "〈발행일자〉",
+   "revision": [
+    [
+     "〈일자〉",
+     "〈버전〉",
+     "〈제·개정 내용〉",
+     ""
+    ]
+   ],
+   "approval_dates": [
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "ICD": {
+   "number": "〈문서번호〉",
+   "version": "〈버전〉",
+   "established": "〈제정일자〉",
+   "revised": "〈개정일자〉",
+   "issued": "〈발행일자〉",
+   "revision": [
+    [
+     "〈일자〉",
+     "〈버전〉",
+     "〈제·개정 내용〉",
+     ""
+    ]
+   ],
+   "approval_dates": [
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "SUM": {
+   "number": "〈문서번호〉",
+   "version": "〈버전〉",
+   "established": "〈제정일자〉",
+   "revised": "〈개정일자〉",
+   "issued": "〈발행일자〉",
+   "revision": [
+    [
+     "〈일자〉",
+     "〈버전〉",
+     "〈제·개정 내용〉",
+     ""
+    ]
+   ],
+   "approval_dates": [
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "STD": {
+   "number": "〈문서번호〉",
+   "version": "〈버전〉",
+   "established": "〈제정일자〉",
+   "revised": "〈개정일자〉",
+   "issued": "〈발행일자〉",
+   "revision": [
+    [
+     "〈일자〉",
+     "〈버전〉",
+     "〈제·개정 내용〉",
+     ""
+    ]
+   ],
+   "approval_dates": [
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "STR": {
+   "number": "〈문서번호〉",
+   "version": "〈버전〉",
+   "established": "〈제정일자〉",
+   "revised": "〈개정일자〉",
+   "issued": "〈발행일자〉",
+   "revision": [
+    [
+     "〈일자〉",
+     "〈버전〉",
+     "〈제·개정 내용〉",
+     ""
+    ]
+   ],
+   "approval_dates": [
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "ATD": {
+   "number": "〈문서번호〉",
+   "version": "〈버전〉",
+   "established": "〈제정일자〉",
+   "revised": "〈개정일자〉",
+   "issued": "〈발행일자〉",
+   "revision": [
+    [
+     "〈일자〉",
+     "〈버전〉",
+     "〈제·개정 내용〉",
+     ""
+    ]
+   ],
+   "approval_dates": [
+    "",
+    "",
+    "",
+    ""
+   ]
+  },
+  "ATR": {
+   "number": "〈문서번호〉",
+   "version": "〈버전〉",
+   "established": "〈제정일자〉",
+   "revised": "〈개정일자〉",
+   "issued": "〈발행일자〉",
+   "revision": [
+    [
+     "〈일자〉",
+     "〈버전〉",
+     "〈제·개정 내용〉",
+     ""
+    ]
+   ],
+   "approval_dates": [
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ }
+}
