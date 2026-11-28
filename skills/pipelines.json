@@ -349,7 +349,9 @@
       "templates/SSS.md",
       "templates/SRS.md",
       "templates/HRS.md",
-      "templates/SUM.md"
+      "templates/SUM.md",
+      "templates/ICD.md",
+      "templates/SDD.md"
     ],
     "defense-proposal-writer": [
       "templates/overview.md",
