@@ -4,3 +4,7 @@ skills/office_document_pipeline/doc-writer/templates/technical-report/model.hwpm
 # Windows batch files: cmd needs CRLF line ends (office-drm-bridge tests check run_bridge_worker.bat).
 *.bat text eol=crlf
 *.cmd text eol=crlf
+# Pinned tool code stays LF on every checkout, so installed copies match the tool pin byte for byte
+# (office-drm-bridge also normalizes CRLF when it fingerprints, so a CRLF copy still passes).
+*.py   text eol=lf
+*.puml text eol=lf

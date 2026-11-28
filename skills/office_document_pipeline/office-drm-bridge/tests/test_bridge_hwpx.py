@@ -1451,6 +1451,17 @@ class TestShippedPin(unittest.TestCase):
         self.assertEqual({k: pin.get(k) for k in cur}, cur)
         self.assertTrue(set(cur) <= set(pin))  # 라이브러리 지문에는 다른 파이프라인의 도구 폴더가 더 있을 수 있다(그 연산은 도구가 없어 거절)
 
+    def test_tree_sha_ignores_line_endings(self):
+        """git autocrlf 로 받은 CRLF 사본과 LF 사본은 같은 지문 — 내용이 바뀌면 다른 지문(P-208)."""
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            for d, body in ((a, b"x = 1\r\ny = 2\r\n"), (b, b"x = 1\ny = 2\n")):
+                with open(os.path.join(d, "t.py"), "wb") as f:
+                    f.write(body)
+            self.assertEqual(core.tree_sha(a), core.tree_sha(b))
+            with open(os.path.join(b, "t.py"), "wb") as f:
+                f.write(b"x = 1\ny = 3\n")
+            self.assertNotEqual(core.tree_sha(a), core.tree_sha(b))
+
 
 # ---------------------------------------------------------------------------- sdd: SDD 4·5장 그림·검사·명세(sdd-uml 스킬)
 SDD_MODEL = {"schema": "sdd-uml/1", "profile": "sdd-v1-common", "csci": {"name": "가", "abbr": "ABC"}, "cscs": []}

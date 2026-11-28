@@ -1127,7 +1127,8 @@ def safe_tail(text):
 
 
 def tree_sha(d, ext=".py"):
-    """백엔드 스크립트 폴더(*.py)의 지문 — 배포 사본이 실측 때와 달라졌는지 감사 기록으로 본다(icd 는 그림 원본 *.puml)."""
+    """백엔드 스크립트 폴더(*.py)의 지문 — 배포 사본이 실측 때와 달라졌는지 감사 기록으로 본다(icd 는 그림 원본 *.puml).
+    줄 끝은 LF 로 맞춰 센다 — git autocrlf·복사 방법에 따라 CRLF/LF 만 다른 같은 코드가 다른 지문이 되지 않게(P-208)."""
     try:
         names = sorted(n for n in os.listdir(d) if n.endswith(ext))
     except OSError:
@@ -1136,7 +1137,7 @@ def tree_sha(d, ext=".py"):
     for n in names:
         h.update(n.encode("utf-8") + b"\0")
         with open(os.path.join(d, n), "rb") as f:
-            h.update(f.read())
+            h.update(f.read().replace(b"\r\n", b"\n"))
     return h.hexdigest()[:16]
 
 
