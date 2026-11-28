@@ -9,11 +9,13 @@ description: Office·한글 문서의 판독, 기존 서식 채우기·수정, �
 
 | 작업 | 읽을 지침 | 실행 도구 |
 |---|---|---|
+| **수정·작성 요청의 첫 단계: DRM 판별과 지침 갈래** | [DRM 판별과 갈래](references/routing.md) | `scripts/route_doc.py` |
 | Office 판독, 자리표시 채우기, 기존 내용 교체 | [Office](references/office.md) | `backends/office-reader`, `backends/office-writer` |
 | 한글 구조 판독·필드·표·그림·부분 수정 | [한글](references/hwp.md) | `backends/hwp` |
 | 새 한글 기술문서 작성, 기존 문서에 절 삽입 | [내용 명세](references/spec.md) | `runtime/` (스킬 안 — 프로젝트 `tools/` 불필요) |
 | 서식 선택·새 서식 추가 | [템플릿과 프로파일](references/profiles.md) | `templates/` |
 
+0. 고치거나 쓸 파일과 출력 위치를 `route_doc.py` 로 판별한다. 그 결과 갈래(`protected`·`decrypted`·`plain`·`new`)의 규칙을 따른다. 명세 → 문서, search → replace, 지문, 대조 같은 결정론적 기능은 갈래와 관계없이 같다.
 1. 입력·출력·서식·출처를 확인한다. 프로젝트 규칙은 제공되거나 실제 존재하는 것을 적용한다. 특정 이름의 규칙 파일을 필수로 가정하지 않는다.
 2. 판독은 먼저 파일 형식을 확인한다. 일반 형식은 지원 라이브러리로, 보호·레거시 문서는 설치된 앱으로 처리한다.
 3. 새 작성은 선택한 템플릿에 내용을 채운다. 기존 문서의 부분 수정은 전체 재생성 대신 해당 위치만 편집한다.

@@ -16,6 +16,10 @@ Windows 세션에서 앱을 직접 부를 수 있어도 같다. 지문이 맞는
 doc-writer·sdd-uml·icd-writer 도구를 직접 실행하는 것은 스킬 자체를 고치거나 시험할 때(PoC·단위 시험·지문 다시 기록)와 사용자가 직접 실행을
 지시했을 때뿐이다.
 
+요청을 보내기 전에 대상 파일을 `doc-writer/scripts/route_doc.py` 로 판별한다([DRM 판별과 갈래](../doc-writer/references/routing.md)).
+`protected` 이면 이 브리지로만 처리한다. `decrypted` 이면 사용자가 지정한 그 파일에 제자리 저장하고, PDF 는 `plaintext: true` 로 요청한다.
+`plain`(DRM 없는 환경) 이면 판독은 앱 없이 직접 해도 된다. 한/글 조판이 필요한 쓰기·PDF 는 같은 연산으로 요청하며, 보호 조건은 `preserve` 그대로 둔다.
+
 ## 실행
 
 Windows 사용자는 실제 작업 프로젝트의 명령 프롬프트에서 스킬의 `run_bridge_worker.bat`를 실행한다. bat은 콘솔을 UTF-8로 바꾸고 현재 작업 폴더를 유지한다. 다른 폴더에서 실행하면 `--root <프로젝트>` 또는 `AI_PROJECT_ROOT`로 프로젝트를 지정한다. 워커 첫 줄의 `root=`가 실제 프로젝트인지, `작성 도구 지문 … 같음`인지 확인한다. 공용 스킬의 위치를 작업 프로젝트로 사용하지 않는다.

@@ -325,6 +325,8 @@
       "backends/office-writer/scripts/verify_protection.py",
       "backends/hwp/scripts/hwpx_api.py",
       "backends/hwp/e2e/hwpx_drm_e2e.py",
+      "scripts/route_doc.py",
+      "references/routing.md",
       "references/office.md",
       "references/hwp.md",
       "references/spec.md",
