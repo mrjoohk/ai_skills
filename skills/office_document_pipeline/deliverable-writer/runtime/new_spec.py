@@ -11,6 +11,7 @@
   출력 명세의 json 머리: template·out·table_style·style_para·figure_frame·cover_picture·keys·revision (front 바꾸기는 쓰지 않는다).
   일자는 끝 마침표를 뗀다(2023.04.12. → 2023.04.12, 2026.10. → 2026.10) — P-208 D-141. 결재란 '2024. 10.' 꼴은 그대로 둔다.
   값이 없는 곳은 '> 작성 필요: …'(표 안은 '작성 필요' 칸)로 남는다 — check_spec·doc-writer 가 보고한다.
+  관련 문서 중 ask 표시(과제 고유 문서)는 documents.<종류>.cite 에 답이 없으면 넣지 않고 '확인 필요'로 알린다 — 사용자에게 묻는다.
 
 끝 코드: 0 = 만듦, 1 = 만들었지만 채우지 못한 과제 값(${…})이 있음, 2 = 입력 오류·덮어쓰기 거절.
 """
@@ -81,6 +82,28 @@ def cell(v):
     return (t if t not in (None, "") else "").replace("|", "∣").replace("\n", "<br>")
 
 
+def ref_name(r):
+    return r.get("number") if r.get("number") not in (None, "", "-") else r.get("title", "")
+
+
+def select_related(items, doc_type, cite):
+    """관련 문서 목록 → (넣을 줄, 물어볼 후보). only = 인용할 수 있는 문서 종류(앞선 문서만).
+    ask = 과제 고유 문서 — 문서마다 사용자에게 묻는다: documents.<종류>.cite(문서번호·문서명 목록)에 있으면 넣고,
+    cite 가 없으면 넣지 않고 후보로 돌려준다(cite 가 [] 이면 '묻고 아무것도 안 넣기로 함' — 후보로도 안 남는다)."""
+    rows, asked = [], []
+    for r in items:
+        if r.get("only") and doc_type not in r["only"]:
+            continue
+        if r.get("ask"):
+            if cite is None:
+                asked.append(r)
+                continue
+            if ref_name(r) not in cite and r.get("title") not in cite:
+                continue
+        rows.append(r)
+    return rows, asked
+
+
 def expand_line(kind, arg, ctx, doc_type):
     if kind == "need":
         return [need(arg.strip())]
@@ -89,11 +112,16 @@ def expand_line(kind, arg, ctx, doc_type):
         return ["| %s |" % " | ".join(cols), "|%s" % ("---|" * len(cols))]
     if kind == "docrows":
         cols = get(ctx, "doc.related_docs_columns") or []
-        rows = [r for r in (get(ctx, arg) or []) if not r.get("only") or doc_type in r["only"]]
-        if not rows:
-            return ["| %s |" % " | ".join([NEED] + [""] * (len(cols) - 1))]
-        return ["| %s |" % " | ".join(cell(date_clean(r.get(DOC_COL_FIELD.get(c, c))) if c == "개정일자" else r.get(DOC_COL_FIELD.get(c, c)))
-                                      for c in cols) for r in rows]
+        rows, asked = select_related(get(ctx, arg) or [], doc_type, get(ctx, "doc.cite"))
+        ctx.setdefault("_asks", []).extend(asked)
+        out = ["| %s |" % " | ".join(cell(date_clean(r.get(DOC_COL_FIELD.get(c, c))) if c == "개정일자" else r.get(DOC_COL_FIELD.get(c, c)))
+                                     for c in cols) for r in rows]
+        if not out:
+            out = ["| %s |" % " | ".join([NEED] + [""] * (len(cols) - 1))]
+        if asked:                                          # 과제 고유 문서 — 참조할지 사용자에게 묻고 documents.<종류>.cite 에 적는다
+            out += ["", need("참조할 문서를 사용자에게 확인한다(documents.%s.cite) — 후보: %s" % (
+                doc_type, ", ".join(ref_name(r) for r in asked)))]
+        return out
     path, _, keys = arg.partition(":")
     val = get(ctx, path)
     if kind == "rows":
@@ -215,7 +243,8 @@ def build_head(facts, doc, over, doc_type, out_hwpx):
     return head
 
 
-def new_spec(facts, doc_type, template_text=None, types=None, spec_path=None, today=None):
+def new_spec(facts, doc_type, template_text=None, types=None, spec_path=None, today=None, info=None):
+    """→ (명세 글, 채우지 못한 과제 값 목록, 기본 출력 경로). info(dict)를 주면 asks(참조할지 물어볼 관련 문서 후보)를 채운다."""
     types = types or json.loads((TEMPLATES / "doc_types.json").read_text(encoding="utf-8"))
     template_text = template_text if template_text is not None else (TEMPLATES / "common.md").read_text(encoding="utf-8")
     doc, over = doc_values(types, facts, doc_type)
@@ -234,6 +263,8 @@ def new_spec(facts, doc_type, template_text=None, types=None, spec_path=None, to
            "```json", json.dumps(head, ensure_ascii=False, indent=1), "```", ""]
     text_out = "\n".join(top) + body
     left = sorted(set(VAR.findall(text_out)))
+    if info is not None:
+        info["asks"] = [ref_name(r) for r in ctx.get("_asks", [])]
     return text_out, left, spec_path or "%s/%s_spec.md" % (spec_dir, doc_type)
 
 
@@ -257,7 +288,8 @@ def main(argv=None):
     try:
         facts = json.loads(Path(a.facts).read_text(encoding="utf-8-sig"))
         tmpl = Path(a.template).read_text(encoding="utf-8") if a.template else None
-        text_out, left, default_out = new_spec(facts, a.type.upper(), tmpl, types)
+        info = {}
+        text_out, left, default_out = new_spec(facts, a.type.upper(), tmpl, types, info=info)
     except (OSError, ValueError) as e:
         print("입력 오류: %s" % e, file=sys.stderr)
         return 2
@@ -269,6 +301,9 @@ def main(argv=None):
     out.write_text(text_out, encoding="utf-8")
     needs = text_out.count("> %s:" % NEED) + text_out.count("| %s |" % NEED)
     print("만듦: %s · 작성 필요 %d · 채우지 못한 과제 값 %d%s" % (out, needs, len(left), (" " + ", ".join(left[:8])) if left else ""))
+    if info.get("asks"):
+        print("확인 필요: 참조할지 사용자에게 물을 관련 문서 %d — %s (답은 project_facts.json documents.%s.cite 에 적고 다시 만든다)" % (
+            len(info["asks"]), ", ".join(info["asks"]), a.type.upper()))
     return 1 if left else 0
 
 

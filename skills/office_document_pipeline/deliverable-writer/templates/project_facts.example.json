@@ -38,7 +38,7 @@
    {"category": "훈령 및 지침", "number": "-", "title": "무기체계 소프트웨어 개발 및 관리 매뉴얼", "version": "-", "date": "2024.12.26", "publisher": "방위사업청"}
   ],
   "non_government": [
-   {"category": "기타 문서", "number": "YY0001", "title": "보기 체계 요구사항 명세서", "version": "Rev.0", "date": "2025.01.02", "publisher": "라마바(주)"},
+   {"category": "기타 문서", "number": "YY0001", "title": "보기 체계 요구사항 명세서", "version": "Rev.0", "date": "2025.01.02", "publisher": "라마바(주)", "ask": true},
    {"category": "기타 문서", "number": "XX00000000SRS", "title": "보기 체계 소프트웨어 요구사항 명세서(SRS)", "version": "Ver 1.0", "date": "2025.03.04", "publisher": "가나다(주)",
     "only": ["SDD", "ICD", "SUM", "STD", "STR", "ATD", "ATR"]}
   ]
@@ -47,6 +47,7 @@
   "SRS": {
    "number": "XX00000000SRS", "version": "1.0", "established": "2025.03.04", "revised": "2025.03.04", "issued": "2025.03.04",
    "revision": [["2025.03.04", "Ver 1.0", "신규 작성", ""]],
+   "cite": ["YY0001"],
    "approval_dates": ["2025. 03.", "", "", ""]
   }
  }

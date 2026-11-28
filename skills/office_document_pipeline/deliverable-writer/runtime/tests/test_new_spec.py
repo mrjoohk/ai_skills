@@ -67,6 +67,24 @@ class TestNewSpec(unittest.TestCase):
         self.assertIn("### 시험절차서 식별자", atd)
         self.assertIn("## 정부문서", atd)                                                  # 2장 표기는 모든 문서가 같다(D-141)
 
+    def test_ask_documents_need_an_answer_per_document(self):
+        """과제 고유 문서(ask)는 문서마다 사용자에게 묻는다 — cite 에 있으면 넣고, 답이 없으면 넣지 않고 후보로 알린다."""
+        srs = ns.new_spec(facts(), "SRS", today=TODAY)[0]                    # 보기 과제 값: SRS 는 cite ["YY0001"]
+        self.assertIn("| 기타 문서 | YY0001 |", srs)
+        self.assertNotIn("참조할 문서를 사용자에게 확인", srs)
+        info = {}
+        hrs = ns.new_spec(facts(), "HRS", today=TODAY, info=info)[0]        # HRS 는 답이 없다
+        self.assertNotIn("| 기타 문서 | YY0001 |", hrs)
+        self.assertEqual(info["asks"], ["YY0001"])
+        self.assertIn("> 작성 필요: 참조할 문서를 사용자에게 확인한다(documents.HRS.cite) — 후보: YY0001", hrs)
+        f = facts()
+        f["documents"]["HRS"] = {"cite": []}                                 # 묻고 '안 넣기'로 답함
+        info = {}
+        hrs = ns.new_spec(f, "HRS", today=TODAY, info=info)[0]
+        self.assertEqual(info["asks"], [])
+        self.assertNotIn("YY0001", hrs.split("# 관련 문서")[1])
+        self.assertEqual(cs.check_text(hrs)["errors"], [])
+
     def test_missing_values_become_need_lines(self):
         f = facts()
         del f["development"]["history"]
