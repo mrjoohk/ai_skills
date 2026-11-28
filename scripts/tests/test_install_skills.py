@@ -34,7 +34,7 @@ class TestInstall(unittest.TestCase):
 
     def test_catalog_has_unique_merged_entrypoints(self):
         catalog, paths = installer.load_catalog()
-        self.assertEqual(len(paths), 38)
+        self.assertEqual(len(paths), 39)
         self.assertFalse(set(catalog["skill_aliases"]) & set(paths))
         for name, alias in catalog["skill_aliases"].items():
             self.assertIn(alias["skill"], paths)

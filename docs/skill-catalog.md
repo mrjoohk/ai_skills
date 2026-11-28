@@ -66,6 +66,7 @@
 | [office-drm-bridge](../skills/office_document_pipeline/office-drm-bridge/SKILL.md) | Windows의 Office·한글 COM을 다른 세션에서 호출하는 파일 요청 브리지. doc-writer 스킬(backend·runtime)만으로 판독·필드 채우기·치환·새 문서 쓰기(write)·문서 끼워 넣기·그림 작업을 수행하고, sdd-uml 스킬이 설치돼 있으면 SDD 4·5장 그림·검사·명세(sdd), icd-writer 스킬도 있으면 ICD 그림·검사(icd)도 Windows에서 실행한다. 평문은 평문으로 처리할 수 있고 보호 원본은 보호를 유지한다. 한/글·Office 문서 작업의 기본 경로이며 Windows 세션에서도 사용한다. | 11 |
 | [sdd-uml](../skills/office_document_pipeline/sdd-uml/SKILL.md) | 소스코드·분석 문서(.md)에서 소프트웨어설계기술서(SDD) 4장(CSU 별 액티비티·시퀀스·클래스 다이어그램)·5장(CSC 상세 클래스 다이어그램·CSU 설명·설계 제한사항·함수설명)을 SDD-UML 규격대로 PlantUML 로 그리고 검사해 doc-writer 로 한/글 문서를 만든다. "SDD 다이어그램", "SDD 4장/5장", "CSU 다이어그램", "액티비티·시퀀스·클래스 다이어그램", "함수설명", "상세 클래스 다이어그램", "소스코드로 설계서"에 사용한다. | 19 |
 | [icd-writer](../skills/office_document_pipeline/icd-writer/SKILL.md) | 인터페이스통제문서(ICD)를 프로젝트의 ICD 작성 규격대로 쓴다 — 구성도·망 구성도·송수신 절차·상태도를 PlantUML 로 그리고 검사(F·G·L 규칙, sdd-uml 그리기 엔진)하고, C 구조체에서 데이터 요소 표 초안을 뽑고(struct2icd), 명세의 그림 크기 표기를 맞춰 doc-writer 내용 명세로 한/글 ICD 를 만든다. "ICD 작성", "인터페이스통제문서", "ICD 그림", "인터페이스 구성도", "송수신 절차", "데이터 요소 표"에 사용한다. | 10 |
+| [deliverable-writer](../skills/office_document_pipeline/deliverable-writer/SKILL.md) | 연구과제 산출물 한/글 기술문서를 쓰기 전·뒤에 검사한다 — 내용 명세의 공통 장 제목·캡션 표기·일자 꼴·참조(check_spec), 평문 PDF 의 목차·표목차·그림목차 쪽·남은 자리표시·빈 쪽·겹친 캡션(check_pdf). "산출물 검사", "목차 쪽 확인", "PDF 대조", "명세 검사", "완료 보고 전 확인"에 사용한다. | 4 |
 
 ## 도메인별 감사
 

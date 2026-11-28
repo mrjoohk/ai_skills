@@ -10,7 +10,7 @@
 | [skills/engineering_pipeline/](skills/engineering_pipeline/README.md) | 엔지니어링 설계·구현·평가 | 15 |
 | [skills/coding_agent_pipeline/](skills/coding_agent_pipeline/README.md) | 외부 코딩 에이전트 연계 | 3 |
 | [skills/proposal_pipeline/](skills/proposal_pipeline/README.md) | 연구 제안서 작성 | 8 |
-| [skills/office_document_pipeline/](skills/office_document_pipeline/README.md) | Office·한글 문서 작업 | 3 |
+| [skills/office_document_pipeline/](skills/office_document_pipeline/README.md) | Office·한글 문서 작업 | 5 |
 | [skills/domain_audits/](skills/domain_audits/README.md) | 도메인별 감사 | 3 |
 | [skills/agent_orchestration/](skills/agent_orchestration/README.md) | 에이전트 오케스트레이션 | 2 |
 | [skills/artifact_workflows/](skills/artifact_workflows/README.md) | HTML 산출물 생성 | 2 |

@@ -38,7 +38,8 @@
       "doc-writer",
       "office-drm-bridge",
       "sdd-uml",
-      "icd-writer"
+      "icd-writer",
+      "deliverable-writer"
     ],
     "domain_audits": [
       "gpu-hpc-guard",
@@ -115,14 +116,16 @@
       ]
     },
     "office-documents": {
-      "description": "Office·한글 판독 → 명세·필드/치환/작성 → 보호·결과 검증",
+      "description": "Office·한글 판독 → 명세·필드/치환/작성 → 보호·결과 검증 → 산출물 쓰기 전·뒤 검사",
       "skills": [
         "doc-writer",
-        "office-drm-bridge"
+        "office-drm-bridge",
+        "deliverable-writer"
       ],
       "external_dependencies": [
         "Windows Office/한글·pywin32 (해당 COM 작업만)",
         "Pillow (그림 변환·시험)",
+        "pypdf (deliverable-writer 의 PDF 검사)",
         "현재 작업의 출처·내용·필요한 사용자 서식",
         "원격 insert·figpack은 현재 도구를 확인한 지문이 필요"
       ]
@@ -334,6 +337,10 @@
       "templates/technical-report/profile.json",
       "templates/technical-report/template.package.zip",
       "templates/technical-report/model.hwpml"
+    ],
+    "deliverable-writer": [
+      "runtime/check_pdf.py",
+      "runtime/check_spec.py"
     ],
     "defense-proposal-writer": [
       "templates/overview.md",
