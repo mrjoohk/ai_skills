@@ -76,7 +76,7 @@ class TestNewSpec(unittest.TestCase):
         hrs = ns.new_spec(facts(), "HRS", today=TODAY, info=info)[0]        # HRS 는 답이 없다
         self.assertNotIn("| 기타 문서 | YY0001 |", hrs)
         self.assertEqual(info["asks"], ["YY0001"])
-        self.assertIn("> 작성 필요: 참조할 문서를 사용자에게 확인한다(documents.HRS.cite) — 후보: YY0001", hrs)
+        self.assertIn("> 참조할 문서를 사용자에게 확인한다(documents.HRS.cite) — 후보: YY0001", hrs)
         f = facts()
         f["documents"]["HRS"] = {"cite": []}                                 # 묻고 '안 넣기'로 답함
         info = {}
@@ -90,7 +90,7 @@ class TestNewSpec(unittest.TestCase):
         del f["development"]["history"]
         f["organizations"] = []
         text, left, _ = ns.new_spec(f, "STD", today=TODAY)
-        self.assertIn("> 작성 필요: development.history", text)
+        self.assertIn("> development.history", text)
         self.assertIn("| 작성 필요 |  |  |  |", text)
         self.assertEqual(left, [])
         f["project"].pop("model_no")
@@ -125,13 +125,13 @@ class TestNewSpec(unittest.TestCase):
         self.assertNotIn("Use Case", hrs)
         self.assertIn("R-AAA-HFR-001", hrs)
         stub = ns.new_spec(facts(), "SDD", today=TODAY)[0]                         # 종류 템플릿이 없으면 장 뼈대
-        self.assertIn("> 작성 필요: 이 문서의 식별자 부여 규칙", stub)
+        self.assertIn("> 이 문서의 식별자 부여 규칙", stub)
 
     def test_each_without_items_gives_slots(self):
         f = facts()
         del f["subsystems"]
         text = ns.new_spec(f, "SSS", today=TODAY)[0]
-        self.assertIn("> 작성 필요: subsystems", text)
+        self.assertIn("> subsystems", text)
         self.assertIn("### <name>(<abbr>)", text)
         self.assertEqual(cs.check_text(text)["errors"], [])
 
@@ -146,6 +146,12 @@ class TestNewSpec(unittest.TestCase):
             self.assertEqual(cs.check_text(text)["errors"], [], t)
             for w in words:
                 self.assertNotIn(w, text, (t, w))
+
+    def test_need_lines_do_not_repeat_the_writer_prefix(self):
+        """doc-writer 가 '>' 줄 앞에 '※ 작성 필요:' 를 붙이므로 명세의 '>' 줄은 그 말로 시작하지 않는다(P-212 실측 — 겹쳐 찍힘)."""
+        for t in ("SSS", "SRS", "HRS", "SUM", "SDD"):
+            text = ns.new_spec(facts(), t, today=TODAY)[0]
+            self.assertEqual([ln for ln in text.split("\n") if ln.startswith("> 작성 필요")], [], t)
 
     def test_template_body_has_no_straight_quotes(self):
         """한/글이 곧은 따옴표를 둥근 따옴표로 자동 고쳐 쓴 뒤 대조가 어긋난다(P-212 실측) — 템플릿 본문은 ‘ ’ “ ” 로 쓴다."""

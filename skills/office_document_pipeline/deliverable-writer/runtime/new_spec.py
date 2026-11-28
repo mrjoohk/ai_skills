@@ -10,7 +10,7 @@
   --out    기본 = facts.writer.spec_dir(기본 output_docs/{type}) / {type}_spec.md. 있는 파일은 --force 없이 덮지 않는다.
   출력 명세의 json 머리: template·out·table_style·style_para·figure_frame·cover_picture·keys·revision (front 바꾸기는 쓰지 않는다).
   일자는 끝 마침표를 뗀다(2023.04.12. → 2023.04.12, 2026.10. → 2026.10) — P-208 D-141. 결재란 '2024. 10.' 꼴은 그대로 둔다.
-  값이 없는 곳은 '> 작성 필요: …'(표 안은 '작성 필요' 칸)로 남는다 — check_spec·doc-writer 가 보고한다.
+  값이 없는 곳은 '> …' 미작성 줄(doc-writer 가 '※ 작성 필요:' 로 씀, 표 안은 '작성 필요' 칸)로 남는다 — check_spec·doc-writer 가 보고한다.
   관련 문서 중 ask 표시(과제 고유 문서)는 documents.<종류>.cite 에 답이 없으면 넣지 않고 '확인 필요'로 알린다 — 사용자에게 묻는다.
 
 끝 코드: 0 = 만듦, 1 = 만들었지만 채우지 못한 과제 값(${…})이 있음, 2 = 입력 오류·덮어쓰기 거절.
@@ -86,7 +86,8 @@ def fill(s, ctx):
 
 
 def need(what):
-    return "> %s: %s" % (NEED, what)
+    """'>' 미작성 줄 — doc-writer 가 '※ 작성 필요:' 를 앞에 붙여 쓰므로 그 말을 다시 적지 않는다(P-212 실측)."""
+    return "> %s" % what
 
 
 def cell(v):
@@ -361,7 +362,7 @@ def main(argv=None):
         return 2
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text_out, encoding="utf-8")
-    needs = text_out.count("> %s:" % NEED) + text_out.count("| %s |" % NEED)
+    needs = sum(1 for ln in text_out.split("\n") if ln.startswith("> ")) + text_out.count("| %s |" % NEED)
     print("만듦: %s · 작성 필요 %d · 채우지 못한 과제 값 %d%s" % (out, needs, len(left), (" " + ", ".join(left[:8])) if left else ""))
     if info.get("asks"):
         print("확인 필요: 참조할지 사용자에게 물을 관련 문서 %d — %s (답은 project_facts.json documents.%s.cite 에 적고 다시 만든다)" % (
