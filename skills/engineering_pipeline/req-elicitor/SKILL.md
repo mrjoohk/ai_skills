@@ -57,18 +57,13 @@ Use the template in `assets/problem_statement_template.md`.
 
 ---
 
-### Phase B — Stage 2: Clarification (interactive — ask the user)
+### Phase B — Stage 2: Clarification
 
-Reuse answers already available in the request and project. Ask only questions whose answers materially affect scope, acceptance, permissions, or a dependent step; group the essential questions. Continue independent work with explicit reversible assumptions.
+1. Reuse answers from the request, earlier messages, and project records. Identify why the outcome matters, what the user expects to receive, any relevant scope exclusions, and how to tell when the work is done. Proceed directly when the available information resolves every decision that materially affects scope, acceptance, permission, or a dependent step.
+2. Start with the question whose answer would most change the work. Offer a tentative interpretation, explain the decision it affects, and invite the user to confirm or correct it. If a term like "scalable" matters to acceptance, ask about the actual workload or an observable result. Ask one question at a time when the next question depends on the answer. Group independent essential questions.
+3. Reassess after each answer. Move on once the relevant REQs can be defined and the decisions they depend on are resolved. Hold only work that requires a pending answer and continue independent work with explicit, reversible assumptions. A worker passes questions to the main agent, who asks the user.
 
-Possible questions focus on:
-- **Numeric thresholds** not yet stated ("what latency is acceptable?", "how large is the dataset?")
-- **Boundary conditions** ("what happens if input is empty / malformed?")
-- **Stakeholder constraints** ("is there a hard deadline?", "GPU available?")
-- **Scope boundaries** ("is X in scope or out?")
-
-Wait for required answers before dependent work. A worker returns required questions to the main agent rather than asking the user or stopping unrelated tasks.
-Record available answers and relevant assumptions in `clarification_log.md` using `assets/clarification_log_template.md`. Mark remaining questions `[UNRESOLVED]`; do not invent answers.
+Use `assets/clarification_log_template.md` to record confirmed answers with their sources and mark open questions `[UNRESOLVED]`. Record tentative interpretations as assumptions until confirmed.
 
 **Output:** `clarification_log.md`
 
