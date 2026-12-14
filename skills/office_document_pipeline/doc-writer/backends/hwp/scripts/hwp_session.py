@@ -13,6 +13,7 @@ DRM 파일은 한/글만 연다. 이 모듈은 파일 바이트를 직접 읽지
 import csv
 import gc
 import io
+import os
 import re
 import subprocess
 import threading
@@ -76,6 +77,79 @@ def _dispatch():
     return win32com.client.dynamic.Dispatch("HWPFrame.HwpObject")
 
 
+class WinFocus:
+    """전경 창 조회·되돌리기 (pywin32). COM 으로 띄운 한/글은 보이는 창 '빈 문서 1'을 만들며 전경을 가져가고,
+    끝날 때 전경을 작업 표시줄에 떨군다 - 사용자 타이핑이 끊긴다(2026-11-28 실측). 실패는 모두 조용히 넘어간다."""
+
+    @staticmethod
+    def foreground():
+        try:
+            import win32gui
+            return win32gui.GetForegroundWindow() or None
+        except Exception:
+            return None
+
+    @staticmethod
+    def owner_pid(hwnd):
+        try:
+            import win32process
+            return win32process.GetWindowThreadProcessId(hwnd)[1]
+        except Exception:
+            return None
+
+    @staticmethod
+    def owner_exe(hwnd):
+        """창을 가진 프로세스의 실행 파일 이름(예: Hwp.exe). 모르면 None."""
+        try:
+            import win32api
+            import win32con
+            import win32process
+            pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+            h = win32api.OpenProcess(win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            try:
+                return os.path.basename(win32process.GetModuleFileNameEx(h, 0))
+            finally:
+                win32api.CloseHandle(h)
+        except Exception:
+            return None
+
+    @staticmethod
+    def is_shell(hwnd):
+        """전경이 비었거나 작업 표시줄·바탕 화면이다 = 사용자가 고른 창이 아니다."""
+        if not hwnd:
+            return True
+        try:
+            import win32gui
+            return win32gui.GetClassName(hwnd) in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW")
+        except Exception:
+            return False
+
+    @staticmethod
+    def restore(hwnd):
+        """hwnd 를 전경으로 되돌린다. 뒤에서 도는 워커는 바로 SetForegroundWindow 할 수 없어
+        지금 전경 창의 입력 스레드에 잠깐 붙었다 떨어진다. 키 입력을 흉내 내지 않는다."""
+        try:
+            import win32api
+            import win32gui
+            import win32process
+            if not win32gui.IsWindow(hwnd):
+                return False
+            fg = win32gui.GetForegroundWindow()
+            if fg == hwnd:
+                return True
+            me = win32api.GetCurrentThreadId()
+            other = win32process.GetWindowThreadProcessId(fg)[0] if fg else 0
+            attached = bool(other and other != me and win32process.AttachThreadInput(me, other, True))
+            try:
+                win32gui.SetForegroundWindow(hwnd)
+            finally:
+                if attached:
+                    win32process.AttachThreadInput(me, other, False)
+            return win32gui.GetForegroundWindow() in (hwnd, 0)    # 0 = 바뀌는 중(실측: 곧 hwnd 가 된다)
+        except Exception:
+            return False
+
+
 def head_kind(path):
     """파일 선두 16바이트로 보호 여부만 판정한다. 내용은 읽지 않는다."""
     try:
@@ -97,11 +171,25 @@ def head_kind(path):
 class HwpSession:
     """with HwpSession() as s: s.open(path); x = s.export_hwpml()
 
-    dispatch/pids/killer 는 시험에서 가짜로 바꿔 끼우기 위한 주입점이다.
+    dispatch/pids/killer/focus 는 시험에서 가짜로 바꿔 끼우기 위한 주입점이다.
+    hide: 한/글 창을 숨기고 가져간 전경을 사용자 창으로 되돌린다. 기본은 실제 COM(dispatch 미주입)일 때 켜고,
+    환경변수 DOC_WRITER_HWP_VISIBLE=1 이면 끈다(창을 보며 진단할 때).
+    guard: 세션 내내 전경을 지켜보는 스레드(GUARD_POLL 간격). 한/글은 COM 생성(Dispatch)이 끝나기 약 0.3초 전에
+    전경을 가져가므로(실측) 호출 뒤 처리로는 늦다. 기본은 hide 와 같고, 가짜 COM 시험에서는 끈다.
     """
 
+    GUARD_POLL = 0.01
+
     def __init__(self, timeout=180, allow_running=False, dispatch=None, pids=None, killer=None, log=None,
-                 exit_wait=15.0, poll=0.25, sleep=None):
+                 exit_wait=15.0, poll=0.25, sleep=None, hide=None, focus=None, guard=None):
+        real = dispatch is None
+        self.hide = (real and os.environ.get("DOC_WRITER_HWP_VISIBLE") != "1") if hide is None else bool(hide)
+        self._focus = focus if focus is not None else (WinFocus() if real else None)
+        self.guard = (self.hide and real) if guard is None else bool(guard)
+        self._guard_ev = self._guard_thread = None
+        self._prev_fg = None                 # 한/글을 띄우기 전 전경 창(사용자 창)
+        self.hidden = False
+        self._before = set()                 # 이 세션 전부터 떠 있던 Hwp.exe PID
         self.timeout = timeout
         self.allow_running = allow_running
         self._dispatch = dispatch or _dispatch
@@ -135,12 +223,25 @@ class HwpSession:
         before = self._pids()
         if before and not self.allow_running:
             raise PreconditionError("한/글(Hwp.exe)이 이미 실행 중이다 - PID %s. 창을 모두 닫고 다시 실행한다." % sorted(before))
+        self._before = set(before)
+        if self._focus:
+            self._prev_fg = self._focus.foreground()
+        self._guard_start()
+        try:
+            return self._start(before)
+        except BaseException:
+            self._guard_stop()
+            raise
+
+    def _start(self, before):
         try:
             self.hwp = self._dispatch()
         except ImportError as e:
             raise ComUnavailable("pywin32 가 없다 -> python -m pip install pywin32 (%s)" % e)
         except Exception as e:
             raise ComUnavailable("한/글 COM 생성 실패: %s: %s" % (type(e).__name__, e))
+        if not before:                        # 떠 있던 한/글이 없다 = 이 COM 은 새 한/글이다. PID 조회(tasklist 약 0.4초)를
+            self._quiet()                     # 기다리지 않고 바로 숨긴다
         new = sorted(self._pids() - before)
         self.pid = new[0] if len(new) == 1 else None
         if self.pid is None and before:
@@ -151,6 +252,8 @@ class HwpSession:
                                     "사용자 문서 보호를 위해 중단한다 - 한/글을 모두 닫고 다시 실행한다." % sorted(before))
         if self.pid is None:
             self.log("경고: 이 세션의 Hwp.exe PID 를 특정하지 못했다 - 시간 제한 감시를 끈다")
+        if before:                            # 사용자 한/글이 떠 있었으면 새 PID 를 확인한 뒤에만 숨긴다
+            self._quiet()
         try:
             self.module_ok = bool(self.call("RegisterModule", self.hwp.RegisterModule, "FilePathCheckDLL", MODULE_NAME))
         except TimeoutKilled:
@@ -174,6 +277,7 @@ class HwpSession:
         if self.foreign:                      # 남의 인스턴스일 수 있다 - 참조만 놓는다
             self.hwp = None
             self.exit_state = "foreign_untouched"
+            self._guard_stop()
             return
         for name, fn in (("Clear", lambda: self.hwp.Clear(1)),   # 1 = 변경 내용 버림 (명시적 save 외에는 저장 안 함)
                          ("Quit", lambda: self.hwp.Quit())):
@@ -191,6 +295,69 @@ class HwpSession:
             self.exit_state = "unknown"
         else:
             self.exit_state = self._wait_exit()
+        self._guard_stop()
+        self._give_back(warn=True)            # 한/글이 끝나며 전경을 작업 표시줄에 떨궜으면 되돌린다
+
+    # ---------------------------------------------------------- 창·전경
+
+    def _quiet(self):
+        """한/글 창을 숨기고, 한/글이 가져간 전경을 원래 사용자 창으로 되돌린다."""
+        if not self.hide or self.hwp is None:
+            return
+        try:
+            self.call("HideWindow", self._hide_window)
+            self.hidden = True
+        except TimeoutKilled:
+            raise
+        except Exception as e:
+            self.log("경고: 한/글 창을 숨기지 못했다 - %s" % type(e).__name__)
+
+    def _hide_window(self):
+        self.hwp.XHwpWindows.Item(0).Visible = False
+
+    def _guard_start(self):
+        if not (self.guard and self.hide and self._focus and self._prev_fg):
+            return
+        ev = self._guard_ev = threading.Event()
+
+        def run():
+            while not ev.wait(self.GUARD_POLL):
+                self._give_back()
+        self._guard_thread = threading.Thread(target=run, name="hwp-focus-guard", daemon=True)
+        self._guard_thread.start()
+
+    def _guard_stop(self):
+        ev, t = self._guard_ev, self._guard_thread
+        self._guard_ev = self._guard_thread = None
+        if ev:
+            ev.set()
+            t.join(1.0)
+
+    def _give_back(self, warn=False):
+        """전경이 이 세션의 한/글 창이거나 빈 곳(작업 표시줄)일 때만 되돌린다 - 사용자가 그새 고른 다른 창은 건드리지 않는다.
+        되돌렸으면 True. warn: 되돌리지 못하면 경고(세션 끝에서 한 번)."""
+        f, prev = self._focus, self._prev_fg
+        if not self.hide or not f or not prev:
+            return False
+        cur = f.foreground()
+        if cur == prev:
+            return False
+        if f.is_shell(cur) or self._is_ours(cur):
+            if f.restore(prev):
+                return True
+            if warn:
+                self.log("경고: 한/글이 가져간 전경 창을 되돌리지 못했다")
+        return False
+
+    def _is_ours(self, hwnd):
+        """hwnd 가 이 세션의 한/글 창인가. PID 를 아직 모르면 '전부터 떠 있지 않던 Hwp.exe' 창이다."""
+        f = self._focus
+        op = f.owner_pid(hwnd)
+        if op is None:
+            return False
+        if self.pid is not None:
+            return op == self.pid
+        return op not in self._before and (f.owner_exe(hwnd) or "").lower() == "hwp.exe"
 
     def _wait_exit(self):
         """Quit 는 비동기다 - 이 세션의 Hwp.exe 가 실제로 끝날 때까지 기다린다 (F-061).
@@ -227,6 +394,7 @@ class HwpSession:
             if timer:
                 timer.cancel()
             self.calls.append((name, round(time.time() - t, 2)))
+            self._give_back()                 # 열기·닫기 같은 호출이 한/글을 잠깐 전경으로 올린다(실측) - 바로 되돌린다
         if self.fired:
             raise TimeoutKilled("%s 가 %d초를 넘겨 한/글(PID %s)을 종료했다" % (name, self.timeout, self.pid))
         return result

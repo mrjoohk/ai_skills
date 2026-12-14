@@ -1,6 +1,7 @@
 """HWP 세션 가짜 COM 시험. 설치 후 tools/doc-writer/backends/hwp/tests에서 발견한다."""
 import sys
 import tempfile
+import time
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -213,6 +214,191 @@ class TestSession(unittest.TestCase):
                            (b"\xd0\xcf\x11\xe0xx", "PLAIN_OLE2"), (b"", "EMPTY")):
             p.write_bytes(data)
             self.assertEqual(hs.head_kind(p), kind)
+
+
+class _Win:
+    def __init__(self):
+        self.Visible = True
+
+
+class _Wins:
+    def __init__(self):
+        self.win = _Win()
+
+    def Item(self, i):
+        return self.win
+
+
+class FocusHwp(FakeHwp):
+    """창 숨김을 받는 가짜 한/글. 띄워지면 전경을 가져가고(실측), 숨기면 전경이 원래 창으로 돌아가지 않을 수 있다."""
+
+    def __init__(self, focus, **kw):
+        super().__init__(**kw)
+        self.XHwpWindows = _Wins()
+        self._f = focus
+
+
+class FakeFocus:
+    """전경 창 표. 창 이름(str)이 hwnd 대신이다. owner 는 창 -> PID."""
+
+    def __init__(self, fg="editor"):
+        self.fg, self.owner, self.restored = fg, {"hwp_main": 4242}, []
+
+    def foreground(self):
+        return self.fg
+
+    def owner_pid(self, h):
+        return self.owner.get(h)
+
+    def owner_exe(self, h):
+        return "Hwp.exe" if h in self.owner else "other.exe"
+
+    def is_shell(self, h):
+        return h in (None, "taskbar")
+
+    def restore(self, h):
+        self.restored.append(h)
+        self.fg = h
+        return True
+
+
+class TestFocus(unittest.TestCase):
+    """한/글이 사용자 타이핑 중인 창의 전경을 뺏지 않는다 (2026-11-28 실측: '빈 문서 1 - 한글' 이 전경을 가져갔다)."""
+
+    def _session(self, focus, fake=None, steal=True, pids_before=(), new_pid=4242, **kw):
+        fake = fake or FocusHwp(focus)
+        d, p, k, st = make_env(fake, pids_before=pids_before, new_pid=new_pid)
+
+        def dispatch():
+            if steal:
+                focus.fg = "hwp_main"
+            return d()
+        return hs.HwpSession(dispatch=dispatch, pids=p, killer=k, sleep=lambda t: None, focus=focus, **kw), fake
+
+    def test_hides_window_and_gives_focus_back(self):
+        f = FakeFocus()
+        s, fake = self._session(f, hide=True)
+        with s:
+            self.assertFalse(fake.XHwpWindows.win.Visible)
+            self.assertTrue(s.hidden)
+            self.assertEqual(f.fg, "editor")
+        self.assertEqual(f.restored, ["editor"])
+        self.assertIn("HideWindow", [c[0] for c in s.calls])  # 시간 제한 감시 안에서
+
+    def test_hidden_before_pid_lookup(self):                 # 실측: tasklist(약 0.4초)를 기다리면 그동안 전경을 뺏긴다
+        f = FakeFocus()
+        s, fake = self._session(f, hide=True)
+        orig = s._pids
+        seen = {}
+
+        def pids():
+            if s.hwp is not None:
+                seen.setdefault("visible_at_lookup", fake.XHwpWindows.win.Visible)
+                seen.setdefault("fg_at_lookup", f.fg)
+            return orig()
+        s._pids = pids
+        with s:
+            pass
+        self.assertEqual(seen, {"visible_at_lookup": False, "fg_at_lookup": "editor"})
+
+    def test_foreign_hwp_window_not_hidden(self):            # 사용자 한/글에 붙었으면 창을 숨기지 않는다
+        f = FakeFocus()
+        s, fake = self._session(f, hide=True, pids_before={111}, new_pid=None, allow_running=True)
+        with self.assertRaises(hs.PreconditionError):
+            s.start()
+        self.assertTrue(fake.XHwpWindows.win.Visible)
+        self.assertNotIn("HideWindow", [c[0] for c in s.calls])
+
+    def _wait_fg(self, f, want, limit=2.0):
+        t = time.time()
+        while f.fg != want and time.time() - t < limit:
+            time.sleep(0.005)
+        return f.fg
+
+    def test_guard_catches_steal_during_dispatch(self):      # 실측: Dispatch 가 끝나기 약 0.3초 전에 전경을 가져간다
+        f = FakeFocus()
+        caught = {}
+        s, fake = self._session(f, hide=True, guard=True, steal=False)
+        orig = s._dispatch
+
+        def slow_dispatch():
+            f.fg = "hwp_main"                                 # 생성 도중 전경을 가져간다
+            caught["fg"] = self._wait_fg(f, "editor")         # Dispatch 가 끝나기 전에 감시 스레드가 되돌린다
+            return orig()
+        s._dispatch = slow_dispatch
+        with s:
+            self.assertIsNotNone(s._guard_thread)
+            f.fg = "hwp_main"                                 # 세션 중 잠깐 올라와도
+            self.assertEqual(self._wait_fg(f, "editor"), "editor")
+        self.assertEqual(caught["fg"], "editor")
+        self.assertIsNone(s._guard_thread)                    # 닫으면 감시를 멈춘다
+
+    def test_guard_stops_when_start_fails(self):
+        f = FakeFocus()
+        s, _ = self._session(f, hide=True, guard=True, pids_before={111}, new_pid=None, allow_running=True)
+        with self.assertRaises(hs.PreconditionError):
+            s.start()
+        self.assertIsNone(s._guard_thread)
+
+    def test_call_that_raises_hwp_is_reverted(self):          # 실측: 닫기 무렵 한/글이 잠깐 전경으로 올라온다
+        f = FakeFocus()
+        s, _ = self._session(f, hide=True, steal=False)
+        with s:
+            s.call("Grab", lambda: setattr(f, "fg", "hwp_main"))
+            self.assertEqual(f.fg, "editor")
+
+    def test_restore_failure_warns_once(self):
+        f, msgs = FakeFocus(), []
+        f.restore = lambda h: False
+        s, _ = self._session(f, hide=True, log=msgs.append)
+        with s:
+            pass
+        self.assertEqual(sum("되돌리지 못했다" in m for m in msgs), 1)
+
+    def test_user_switched_window_is_left_alone(self):
+        f = FakeFocus()
+        s, _ = self._session(f, hide=True)
+        with s:
+            f.fg = "browser"                                  # 사용자가 그새 다른 창을 골랐다
+        self.assertEqual(f.restored, ["editor"])              # 시작 때 한 번만 - 닫을 때 browser 를 뺏지 않는다
+        self.assertEqual(f.fg, "browser")
+
+    def test_close_returns_focus_from_taskbar(self):
+        f = FakeFocus()
+        s, _ = self._session(f, hide=True, steal=False)
+        with s:
+            self.assertEqual(f.restored, [])                  # 뺏기지 않았으면 손대지 않는다
+            f.fg = "taskbar"                                  # 한/글이 끝나며 전경을 작업 표시줄에 떨궜다
+        self.assertEqual(f.restored, ["editor"])
+
+    def test_hide_failure_warns_and_continues(self):
+        f, msgs = FakeFocus(), []
+        s, _ = self._session(f, fake=FakeHwp(), hide=True, log=msgs.append)   # XHwpWindows 가 없다
+        with s:
+            self.assertFalse(s.hidden)
+            self.assertEqual(f.fg, "editor")                  # 숨기지 못해도 전경은 되돌린다
+        self.assertTrue(any("숨기지 못했다" in m for m in msgs))
+
+    def test_injected_dispatch_defaults_off(self):            # 가짜 COM 시험은 실제 창을 건드리지 않는다
+        s, _ = session(FakeHwp())
+        self.assertFalse(s.hide)
+        self.assertIsNone(s._focus)
+        with s:
+            pass
+        self.assertNotIn("HideWindow", [c[0] for c in s.calls])
+
+    def test_real_default_and_env_off(self):
+        self.assertTrue(hs.HwpSession().hide)
+        self.assertIsInstance(hs.HwpSession()._focus, hs.WinFocus)
+        old = hs.os.environ.get("DOC_WRITER_HWP_VISIBLE")
+        hs.os.environ["DOC_WRITER_HWP_VISIBLE"] = "1"
+        try:
+            self.assertFalse(hs.HwpSession().hide)
+        finally:
+            if old is None:
+                del hs.os.environ["DOC_WRITER_HWP_VISIBLE"]
+            else:
+                hs.os.environ["DOC_WRITER_HWP_VISIBLE"] = old
 
 
 if __name__ == "__main__":
