@@ -87,18 +87,18 @@ outputs:
       kind: design
 
 human_in_loop:
-  required: true
+  required: true      # Phase B는 메인이 판단하며, 사용자에게 묻는 단계는 조건부
   phases: ["Phase B — Clarification"]
   protocol: |
-    1. main agent가 Phase A(문제 정의)만 먼저 서브로 실행
-    2. Phase A 종료 시 unresolved에 질문 4–8개 포함
-    3. main agent가 AskUserQuestion으로 질문을 사용자에게 제시
-    4. 답변을 clarification_log.md에 기록 후 Phase C–E를 서브로 재위임
+    1. 메인이 Phase A 결과와 요청·대화·프로젝트에 이미 있는 답을 확인한다.
+    2. req-elicitor Phase B에 따라 범위·수락 기준·권한·후속 작업에 영향을 주는 미확정 사항만 묻는다. 해당 사항이 없으면 Phase C–E로 진행한다.
+    3. 가장 영향이 큰 질문에 잠정 해석과 그 해석이 바꾸는 결정을 붙여 확인한다. 질문이 앞선 답에 의존하면 한 번에 하나씩 묻고, 독립적인 필수 질문은 묶을 수 있다.
+    4. 확인된 답과 출처를 clarification_log.md에 기록한다. 필요한 답을 기다리는 동안에는 그 답에 의존하는 작업만 보류한다.
 
 execution_modes:
   - phase_a_only
   - phase_cde_after_clarification
-  - full             # human-in-loop 스킵 승인 시만
+  - full             # 메인이 직접 실행하거나 사용자에게 물을 필수 결정이 없을 때
 
 fanout: none
 
@@ -108,7 +108,7 @@ validator:
 
 downstream:
   - next: architect/if-designer
-    when: "status == COMPLETE && unresolved.empty"
+    when: "handed-off REQs are complete, validated, and pass Gate G1"
 ```
 
 ---
@@ -664,7 +664,7 @@ domain_auditors:
 
 ```
 START
-  → architect/req-elicitor          (human-in-loop: Phase B)
+  → architect/req-elicitor          (Phase B: 사용자 확인이 필요한 경우 질문)
   → architect/if-designer
   → architect/uf-designer
   → verifier/uf-chain-validator     (gate)
