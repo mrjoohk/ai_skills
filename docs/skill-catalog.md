@@ -1,6 +1,6 @@
 # 스킬 목록
 
-활성 스킬 **38개**, 분류 **8개**. 정본은 skills/<분류>/<스킬>/이며 중복 진입점은 설치하지 않는다.
+활성 스킬 **39개**, 분류 **8개**. 정본은 skills/<분류>/<스킬>/이며 중복 진입점은 설치하지 않는다.
 
 기본 운영은 정본 한 벌과 사용자 공용 링크다. [공용 설정기](../scripts/setup_shared_skills.py)는 PC별 경로를 연결하고 공통 진입 지침을 병합한다. [경로 조회기](../scripts/workspace_paths.py)는 AI_SKILLS_HOME 또는 상위 작업공간의 catalog로 스킬을 찾는다. 프로젝트 copy 설치는 고정 버전·독립 배포용으로 유지한다. [전환 계약](shared-skills-2026-10-31.md).
 
@@ -15,7 +15,7 @@
 | [domain_audits](../skills/domain_audits/README.md) | 도메인별 감사 | 3 |
 | [agent_orchestration](../skills/agent_orchestration/README.md) | 에이전트 오케스트레이션 | 2 |
 | [artifact_workflows](../skills/artifact_workflows/README.md) | HTML 산출물 생성 | 2 |
-| [general](../skills/general/README.md) | 범용 프로젝트 기록 | 1 |
+| [general](../skills/general/README.md) | 범용 프로젝트 기록·PC 자원 예약 | 2 |
 
 ## 엔지니어링 설계·구현·평가
 
@@ -90,8 +90,9 @@
 | [dashboard-designer](../skills/artifact_workflows/dashboard-designer/SKILL.md) | Turns a vague "I want a web dashboard" request into a concrete GUI specification and a working HTML scaffold. Runs a structured 6-axis interview (purpose/data, layout archetype, interaction model, visualization widgets, tech stack, style), writes a machine-readable dashboard_spec.md, picks the right archetype template, and emits a runnable starter. Use this whenever the user mentions building a web dashboard, a training-metrics viewer, a TensorBoard embed, a simulation log playback UI, a model/object inspector, a monitoring panel, or says things like "대시보드 만들어줘", "web 기반 대시보드", "로그 뷰어", "시뮬레이션 플레이백 UI", "학습 지표 보는 화면", "객체 클릭하면 정보 뜨는 패널", "TensorBoard 임베딩", "dashboard spec 만들어줘", "GUI 형식화", even when they don't explicitly use the word "dashboard". Also use before running repo-doc-writer or uf-designer when the frontend/GUI design isn't fixed yet. | 6 |
 | [travel-planner-html](../skills/artifact_workflows/travel-planner-html/SKILL.md) | 여행 계획을 공유 가능한 단일 HTML 파일(탭형 일정 타임라인 + Leaflet.js 지도 + 체크리스트)로 생성한다. Trigger: "여행 계획 HTML로 만들어줘", "공유용 여행 계획 파일", "여행 일정 시각화", "지도 포함 여행 플래너", 여행 계획 대화 후 "이거 HTML로 뽑아줘". | 6 |
 
-## 범용 프로젝트 기록
+## 범용 프로젝트 기록·PC 자원 예약
 
 | 스킬 | 용도 | 리소스 파일 수 |
 |---|---|---:|
 | [project-summarizer](../skills/general/project-summarizer/SKILL.md) | 프로젝트의 실제 진행 이력·설계 결정·문제와 해결·교훈·다음 단계를 요약 문서로 만들거나 기존 요약에 병합한다. 프로젝트 요약, 회고, 인수인계, 지금까지 한 일 정리, summary 갱신 요청에 사용한다. 구현 태스크나 기술문서 본문 작성과 구별한다. | 1 |
+| [resource-lease](../skills/general/resource-lease/SKILL.md) | 한 PC를 여러 세션·프로젝트가 함께 쓸 때 GPU와 긴 CPU 작업을 작업공간 공용 예약 파일로 예약하고 실행한다. GPU를 쓰는 학습·추론·평가(Ollama 같은 로컬 LLM 호출 묶음 포함), 1분 넘는 무거운 CPU 작업(전체 시험·실험·벤치마크) 전에, 또는 "GPU 점유", "자원 예약", "resource lease", "누가 GPU 쓰고 있나" 요청에 사용한다. | 4 |

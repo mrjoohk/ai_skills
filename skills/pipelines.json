@@ -55,7 +55,8 @@
       "travel-planner-html"
     ],
     "general": [
-      "project-summarizer"
+      "project-summarizer",
+      "resource-lease"
     ]
   },
   "pipelines": {
@@ -185,9 +186,10 @@
       ]
     },
     "general": {
-      "description": "프로젝트 요약 문서 생성·갱신",
+      "description": "프로젝트 요약 문서 생성·갱신, PC 공용 GPU·CPU 예약",
       "skills": [
-        "project-summarizer"
+        "project-summarizer",
+        "resource-lease"
       ]
     }
   },

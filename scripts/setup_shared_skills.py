@@ -16,6 +16,7 @@ GUIDANCE = """## Shared workspace skills
 - Shared skills are registered through user-level skill-folder links. A path mentioned in these instructions alone does not register a skill with the runtime. Prefer the canonical shared skill over an outdated project copy; preserve project-specific skills and custom changes.
 - Keep the actual working project separate from the shared library. Run skill tools from the project directory; use `--project-root` or `AI_PROJECT_ROOT` when the working directory is ambiguous. Inputs, outputs and project state belong to that project. Never infer the working project from a shared script's installation path.
 - Edit the shared library only when the request includes maintaining shared skills. Routine project work must not change the library's instructions or bundled resources. A shared update affects every linked project; use an explicit project snapshot when a fixed version is required.
+- Machine resources: when the workspace root has `resource_lease.toml`, sessions of every project share that PC's GPU and CPU through it. Run each GPU job (including batches of local LLM calls through Ollama) and each CPU-heavy job longer than about a minute through the `resource-lease` skill (`skills/general/resource-lease/scripts/resource_lease.py run ...`; add `--gpu --ollama` for Ollama clients). Check its `status` before GPU work, size workers to the leased CPU, and never stop another session's job.
 """
 
 
