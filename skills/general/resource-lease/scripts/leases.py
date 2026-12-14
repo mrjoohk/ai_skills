@@ -106,8 +106,14 @@ def read_config(path: Optional[Path]) -> dict:
 def load_settings(path: Optional[Path] = None) -> dict:
     """``{"config", "lease_file", "policy", "ollama_url"}``; ``RESOURCE_LEASE_FILE`` overrides the lease file.
 
-    A relative ``lease_file`` is taken from the folder of the config file."""
+    A relative ``lease_file`` is taken from the folder of the config file.  A config named explicitly (``path`` or
+    ``RESOURCE_LEASE_CONFIG``) must exist: falling back to the defaults would put this session's leases in another
+    file than everyone else's, so a missing one raises ``ValueError``.  Only when no config is named and none is found
+    are the defaults used (a PC without a workspace policy)."""
+    named = path or os.environ.get(ENV_CONFIG)
     path = Path(path) if path else find_config()
+    if named and (path is None or not path.is_file()):
+        raise ValueError(f"설정 파일이 없음: {path or named} (기본 예약 파일로 넘어가면 예약이 두 파일로 갈라지므로 멈춤)")
     cfg = read_config(path)
     threads = int(cfg.get("cpu_threads") or os.cpu_count() or 1)
     policy = Policy(threads, int(cfg.get("cpu_budget") or max(1, threads - 2)), float(cfg.get("poll_s") or 2.0))

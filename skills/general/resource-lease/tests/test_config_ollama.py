@@ -127,10 +127,34 @@ class TestConfig(TempCase):
             self.assertEqual(load_settings(cfg)["lease_file"], self.tmp / "mine.json")
 
     def test_defaults_without_a_config(self):
-        s = load_settings(self.tmp / "missing.toml")
+        with mock.patch.object(leases, "find_config", return_value=None):      # a PC without a workspace policy
+            s = load_settings()
+        self.assertIsNone(s["config"])
         self.assertEqual(s["lease_file"], leases.DEFAULT_FILE)
         self.assertEqual(s["ollama_url"], leases.DEFAULT_OLLAMA)
         self.assertGreaterEqual(s["policy"].cpu_threads, s["policy"].cpu_budget)
+
+    def test_named_config_that_is_missing_is_refused(self):
+        missing = self.tmp / "missing.toml"
+        with self.assertRaises(ValueError):
+            load_settings(missing)
+        with mock.patch.dict(os.environ, {ENV_CONFIG: str(missing)}), self.assertRaises(ValueError):
+            load_settings()
+
+    def test_cli_with_a_missing_config_stops_before_touching_any_lease_file(self):
+        missing = self.tmp / "missing.toml"
+        for args in (["status", "--json", "--no-gpu-check"], ["run", "--cpu", "1", "--", sys.executable, "-c", "pass"]):
+            with self.subTest(args=args[0]):
+                env = {k: v for k, v in os.environ.items() if not k.startswith("RESOURCE_LEASE_")}
+                env[ENV_CONFIG] = str(missing)
+                env["USERPROFILE"] = env["HOME"] = str(self.tmp / "home")        # where the default file would go
+                r = subprocess.run([sys.executable, str(CLI), *args], env=env, capture_output=True, text=True,
+                                   encoding="utf-8", timeout=60)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("설정 파일이 없음", r.stderr)
+                self.assertFalse((self.tmp / "home").exists())
+        r = self.cli("status", "--json", "--no-gpu-check", config=missing)
+        self.assertEqual(r.returncode, 2, r.stderr)
 
     def test_bad_budget_is_refused(self):
         cfg = write(self.tmp / "resource_lease.toml", "cpu_threads = 4\ncpu_budget = 9\n")
