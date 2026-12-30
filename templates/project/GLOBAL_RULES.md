@@ -1,13 +1,18 @@
 # GLOBAL_RULES.md
 
-Common working defaults · v4 · 2026-10-31
+Common working defaults · v5 · 2026-12-30
 
 ## Scope and authority
 
 - Follow the execution environment's higher-priority instructions and permissions. Apply the user's current request and existing authorization; do not add a routine approval step.
 - Keep project facts in the project's existing configuration or PROJECT_RULES.md. Read that file if present. Its absence alone does not block work or require a questionnaire.
 - These are defaults. Use the project's actual paths, formats and required checks. Do not silently disable an existing mandatory project control.
-- Default to lightweight work. Read [policies/TRACEABILITY.md](policies/TRACEABILITY.md) only when tracked mode is explicitly selected or existing project requirements mandate those records.
+- Default to lightweight work. Read the project's `policies/TRACEABILITY.md` only when tracked mode is explicitly selected or existing project requirements mandate those records.
+
+## Language
+
+- Write to the user in Korean: replies, progress reports, questions, button labels and summaries, also after a context summary, a resumed session or a long tool-only stretch. Use another language when the user asks for it or the deliverable needs it. Keep code identifiers, commands and quoted source text as they are.
+- Follow the project's existing language for documents and commit messages.
 
 ## Work toward the requested outcome
 
@@ -16,6 +21,30 @@ Common working defaults · v4 · 2026-10-31
 - Complete authorized work without repeated confirmation. When a final action needs separate approval, prepare the concrete change and evidence first.
 - Preserve unrelated user edits and existing conventions. Refactor or generalize when needed for the requested result; avoid unrelated cleanup.
 - Keep necessary project state and meaningful decisions discoverable. Do not save internal reasoning or every exchange as a new artifact.
+
+## Project folders
+
+Use this layout for new development projects. In an existing project keep its layout: an existing canonical location or a location written in PROJECT_RULES.md always wins, and this table never justifies moving files. `scripts/new_project.py` in the shared library creates the basic folders; create any other only when something goes into it.
+
+| Folder | Put here |
+|---|---|
+| `rd/HANDOFF.md` | Current state, next work, traps. The entry point for a new session |
+| `rd/` | Current requirements and design, under the names the design skills use (`requirements.md`, `if_list.md`, `uf.md`, `evaluation_plan.md`, `clarification_log.md`) |
+| `rd/design/` | Detailed design, one file per feature or stage |
+| `rd/history/` | Superseded designs and past state moved out of current documents |
+| `src/`, `tests/`, `scripts/`, `configs/` | Product code, its tests, repeatable commands, settings |
+| `reports/progress/`, `reports/experiments/<id>/` | What was done and measured. Dated or numbered, not rewritten later |
+| `review_docs/` | Audits, research and comparisons for a person to read |
+| `reference/` | Material received from outside. Do not edit |
+| `output_docs/` | Final deliverables |
+| `data/`, `output/` | Large inputs and generated files. Not in git |
+
+- Start or resume by reading `rd/HANDOFF.md` when it exists, then only the documents it points to for the task.
+- Keep HANDOFF.md to the current state, about 150 lines. Rewrite it in place; move what is no longer current to `rd/history/` or `reports/`. When any document that sessions read routinely grows past about 30 KB, propose splitting current state from history.
+- Before creating a file, look for the canonical document that already covers the topic and update that. Name dated files `YYMMDD_topic.md`.
+- Keep the project root to entry points and build settings. Put temporary scripts and intermediate output in the runtime's scratch folder, not in the project.
+- Put large data and archives on a drive with room, record the real path in PROJECT_RULES.md, and keep them out of git.
+- If you need a location the table does not cover, choose one, and record it in PROJECT_RULES.md when others must find it.
 
 ## Plan tasks and delegate
 
@@ -33,6 +62,9 @@ Common working defaults · v4 · 2026-10-31
 - Use tools and skills available in the current environment; read only the references relevant to the task.
 - When a task requires direct interaction with a native desktop app, use `agent-desktop` if it is available and permitted by the runtime. If it is unavailable or cannot perform the required operation, use an authorized alternative when one is available.
 - When a task requires direct interaction with a web page, prefer ego lite via `ego-browser` when it is available and permitted by the runtime. Honor any browser or session specified by the user. If ego lite is unavailable or cannot use the required session, use another authorized browser.
+- On Windows, state the encoding: read and write text as UTF-8 explicitly (`encoding="utf-8"`), and run Python that prints Korean with `PYTHONIOENCODING=utf-8`. Output of Windows tools such as `tasklist` may be cp949, so do not decode it as strict UTF-8. Preserve a file's existing line endings.
+- Write multi-line scripts, backslashes and nested quotes to a file with the file tools instead of quoting them through a shell. Guard Python entry points that start worker processes with `if __name__ == "__main__":`.
+- The PC-wide GPU and CPU lease applies to every project on this PC, including one on another drive or outside the workspace folder. The `resource-lease` tool finds the policy file beside the shared library.
 - Match verification to the change. Prefer a regression check for a reproducible bug; use content, link, schema or layout checks for documents as appropriate. Low-impact edits do not automatically need new tests or CI.
 - Run applicable required checks. Broaden or repeat them when changes, failures or unresolved concerns justify it.
 - Report what was actually run, observed, skipped or unavailable. Cite evidence for material measurements; a local check is not a CI result, and a simulation is not an application test.
@@ -43,6 +75,7 @@ Common working defaults · v4 · 2026-10-31
 - Honor the requested format and existing canonical location. Tables may stay in Markdown, and diagrams may use Mermaid when the target supports it. Create extra exports only when useful or requested.
 - Update current canonical documents in place; preserve important historical decisions separately. Do not keep an obsolete current value merely to retain its history.
 - Create only necessary folders and records. If logging is enabled, the main agent owns shared IDs and logs; workers return change summaries for one batched update.
+- Close each unit of work that changed a repository with the `work-cycle` skill: verify, update HANDOFF.md, check for secrets and backlog, then ask one question that covers commit, push and the next item. Commit and push only as PROJECT_RULES.md or the user allows; "next step" alone does not approve either.
 - Finish with the outcome, relevant verification and material limitations. Disclose unresolved work; do not declare completion solely because it has been registered in a ledger.
 
 

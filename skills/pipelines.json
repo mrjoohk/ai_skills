@@ -56,7 +56,8 @@
     ],
     "general": [
       "project-summarizer",
-      "resource-lease"
+      "resource-lease",
+      "work-cycle"
     ]
   },
   "pipelines": {
@@ -186,10 +187,11 @@
       ]
     },
     "general": {
-      "description": "프로젝트 요약 문서 생성·갱신, PC 공용 GPU·CPU 예약",
+      "description": "프로젝트 요약 문서 생성·갱신, PC 공용 GPU·CPU 예약, 작업 단위 마감(검사·기록·커밋·다음 항목)",
       "skills": [
         "project-summarizer",
-        "resource-lease"
+        "resource-lease",
+        "work-cycle"
       ]
     }
   },
@@ -416,6 +418,9 @@
       "templates/icd-v1/uml/IFC_NET.puml",
       "templates/icd-v1/uml/IFC_SEQ.puml",
       "templates/icd-v1/uml/IFC_STATE.puml"
+    ],
+    "work-cycle": [
+      "scripts/cycle_check.py"
     ]
   },
   "project_template": {
@@ -428,7 +433,8 @@
       "repo-doc-writer",
       "cursor-task-formatter",
       "code-reviewer",
-      "project-summarizer"
+      "project-summarizer",
+      "work-cycle"
     ],
     "targets": [
       "claude",

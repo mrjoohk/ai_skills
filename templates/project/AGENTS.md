@@ -4,10 +4,12 @@ Resolve the shared library from `AI_SKILLS_HOME` (absolute ai_skills repository 
 
 Read PROJECT_RULES.md if present for actual project facts and mandatory controls. Locate shared skills through the library's skills/pipelines.json and read only needed skills. Keep the actual project root separate from the shared library; run tools from the project directory or pass --project-root / AI_PROJECT_ROOT. User-level skill links provide automatic discovery; this file alone does not register skills. Preserve local customizations and use explicit snapshots for fixed-version projects.
 
+Start or resume by reading `rd/HANDOFF.md` when it exists, then only what it points to. Place files by the "Project folders" table in GLOBAL_RULES.md; locations written in PROJECT_RULES.md and existing canonical locations win. Do not reorganize an existing project to match the table unless the user asks. Close each unit of work with the `work-cycle` skill.
+
 Follow higher-priority runtime instructions and the user's current scope and authorization.
 
 The main agent decomposes the request, delegates only useful independent work, integrates results and verifies completion. Use one writer per shared file and respect available runtime capacity. Keep simple work in this conversation; persist a compact task record when resumption or coordination needs it.
 
-Read [policies/TRACEABILITY.md](policies/TRACEABILITY.md) only when tracked mode or existing project requirements apply. Do not create logs, role files or a project questionnaire merely to begin an ordinary task.
+Read `policies/TRACEABILITY.md` only when tracked mode or existing project requirements apply. Do not create logs, role files or a project questionnaire merely to begin an ordinary task.
 
 When adding this entrypoint to an existing repository, merge applicable guidance into its existing AGENTS.md; do not replace repository-specific instructions.

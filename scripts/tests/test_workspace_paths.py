@@ -30,6 +30,9 @@ class TestWorkspacePaths(unittest.TestCase):
         skill.mkdir(parents=True)
         (skill / "SKILL.md").write_text("example")
         (repo / "skills/pipelines.json").write_text(json.dumps({"categories": {"general": ["example"]}, "pipelines": {}}))
+        rules = repo / "templates/project/GLOBAL_RULES.md"
+        rules.parent.mkdir(parents=True)
+        rules.write_text("# GLOBAL_RULES.md\n\nCommon default\n\n" + setup.merge_guidance(""), encoding="utf-8")
         return repo
 
     def test_ancestors_and_worktree_git_file(self):
@@ -77,6 +80,26 @@ class TestWorkspacePaths(unittest.TestCase):
         with self.assertRaises(ValueError):
             setup.merge_guidance(setup.BEGIN)
 
+    def test_workspace_rules_carry_the_defaults_and_keep_local_text(self):
+        with mock.patch.object(setup.installer, "ROOT", self.repo):
+            fresh = setup.merge_workspace_rules("")
+            self.assertTrue(fresh.startswith("# GLOBAL_RULES.md\n"))
+            self.assertLess(fresh.index("Common default"), fresh.index(setup.BEGIN))
+            # A file from before the defaults block: local text and the shared block stay.
+            merged = setup.merge_workspace_rules("# Mine\n\nLocal rule\n\n" + setup.merge_guidance(""))
+            self.assertTrue(merged.startswith("# Mine\n\nLocal rule\n"))
+            self.assertEqual((merged.count("Common default"), merged.count(setup.BEGIN)), (1, 1))
+            self.assertEqual(setup.merge_workspace_rules(merged), merged)
+            rules = self.repo / "templates/project/GLOBAL_RULES.md"
+            rules.write_text(rules.read_text(encoding="utf-8").replace("Common default", "New default"), encoding="utf-8")
+            updated = setup.merge_workspace_rules(merged)
+            self.assertEqual(updated, merged.replace("Common default", "New default"))
+
+    def test_real_template_matches_the_shared_guidance(self):
+        text = (setup.installer.ROOT / "templates/project/GLOBAL_RULES.md").read_text(encoding="utf-8")
+        self.assertEqual(setup.merge_guidance(text), text)
+        self.assertIn("## Project folders", setup.common_defaults())
+
     def test_setup_dry_run_and_failed_preflight_write_nothing(self):
         home = self.root / "home"
         with mock.patch.object(setup.installer, "ROOT", self.repo), mock.patch.object(setup.installer, "main", return_value=0) as install:
@@ -104,6 +127,8 @@ class TestWorkspacePaths(unittest.TestCase):
             self.assertTrue(global_rules.read_text().startswith("# Existing personal rules\nKeep this.\n"))
             self.assertEqual((home / ".agents/skills/example").resolve(), self.repo / "skills/general/example")
             self.assertFalse((home / ".codex/AGENTS.md").exists())
+            self.assertIn("Common default", (self.root / "GLOBAL_RULES.md").read_text(encoding="utf-8"))
+            self.assertNotIn("Common default", global_rules.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

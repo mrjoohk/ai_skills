@@ -10,7 +10,8 @@
     "repo-doc-writer",
     "cursor-task-formatter",
     "code-reviewer",
-    "project-summarizer"
+    "project-summarizer",
+    "work-cycle"
   ],
   "skills": [
     "core-engineering",
@@ -33,7 +34,8 @@
     "repo-doc-writer",
     "cursor-task-formatter",
     "code-reviewer",
-    "project-summarizer"
+    "project-summarizer",
+    "work-cycle"
   ],
   "targets": [],
   "files": [],

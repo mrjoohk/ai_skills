@@ -50,7 +50,7 @@
 
 [AGENTS 진입점](../templates/project/AGENTS.md) · [Claude 진입점](../templates/project/CLAUDE.md) · [가벼운 공통 규칙](../templates/project/GLOBAL_RULES.md) · [선택형 추적 규약](../templates/project/policies/TRACEABILITY.md) · [프로젝트 설정 골격](../templates/project/PROJECT_RULES.template.md)
 
-[templates/project/](../templates/project/)의 기본은 공용 스킬 참조이며 스킬 사본을 포함하지 않는다. [공용 설정기](../scripts/setup_shared_skills.py)를 PC마다 한 번 실행하면 사용자 스킬 경로가 정본에 연결된다. [배포 생성기](../scripts/build_project_template.py)의 --mode snapshot은 고정 배포용 두 런타임 사본(각 21개)을 만들고 [manifest](../templates/project/skills-manifest.json)로 검사한다. 선택형 프로젝트 규칙·빈 로그·검증 도구는 필요한 프로젝트만 사용한다. 문서 작성 스킬은 이 팩이나 특정 이름의 규칙 파일 설치를 전제로 하지 않는다.
+[templates/project/](../templates/project/)의 기본은 공용 스킬 참조이며 스킬 사본을 포함하지 않는다. [공용 설정기](../scripts/setup_shared_skills.py)를 PC마다 한 번 실행하면 사용자 스킬 경로가 정본에 연결된다. [배포 생성기](../scripts/build_project_template.py)의 --mode snapshot은 고정 배포용 두 런타임 사본(각 22개)을 만들고 [manifest](../templates/project/skills-manifest.json)로 검사한다. 새 프로젝트는 [생성기](../scripts/new_project.py)로 만든다. [인계 문서 틀](../templates/project/rd/HANDOFF.template.md)과 기본 폴더가 들어가고, 빈 로그·검증 도구는 `--tracked`일 때만 들어간다. 문서 작성 스킬은 이 팩이나 특정 이름의 규칙 파일 설치를 전제로 하지 않는다.
 
 [대장 부분 조회 도구](../templates/project/tools/ledger_query.md)는 open·ID·관련 참조와 페이지 결과를 읽기 전용으로 반환한다.
 

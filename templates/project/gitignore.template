@@ -1,0 +1,25 @@
+# Python, Node
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+node_modules/
+dist/
+build/
+
+# Large inputs and generated files: keep the real path in PROJECT_RULES.md
+/data/
+/output/
+*.log
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.claude/settings.local.json
+
+# OS
+Thumbs.db
+.DS_Store

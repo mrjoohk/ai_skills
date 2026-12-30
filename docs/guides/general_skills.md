@@ -12,6 +12,8 @@
 | 스킬 | 역할 | 주요 출력 |
 |------|------|-----------|
 | `project-summarizer` | 프로젝트 진행 과정 핵심 요약 문서 생성/갱신 | `project_summary.md` |
+| [`resource-lease`](../../skills/general/resource-lease/SKILL.md) | 세션·프로젝트가 함께 쓰는 PC의 GPU·긴 CPU 작업 예약 | 예약 파일·기록 |
+| [`work-cycle`](../../skills/general/work-cycle/SKILL.md) | 작업 한 단위의 검사·인계 기록·커밋·push·다음 항목을 질문 한 번으로 묶기 | 갱신된 `rd/HANDOFF.md`, 커밋 |
 
 ---
 

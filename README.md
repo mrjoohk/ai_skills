@@ -1,6 +1,6 @@
 # AI Skills Library
 
-스킬 **38개**를 파이프라인과 작업 흐름에 따라 **8개 분류 폴더**로 관리합니다.
+스킬 **41개**를 파이프라인과 작업 흐름에 따라 **8개 분류 폴더**로 관리합니다.
 정본은 `skills/<분류>/<스킬>/`입니다. 같은 스킬을 여러 파이프라인에 복제하지 않습니다.
 
 ## 파이프라인별 폴더
@@ -14,13 +14,14 @@
 | [skills/domain_audits/](skills/domain_audits/README.md) | 도메인별 감사 | 3 |
 | [skills/agent_orchestration/](skills/agent_orchestration/README.md) | 에이전트 오케스트레이션 | 2 |
 | [skills/artifact_workflows/](skills/artifact_workflows/README.md) | HTML 산출물 생성 | 2 |
-| [skills/general/](skills/general/README.md) | 범용 문서화 | 1 |
+| [skills/general/](skills/general/README.md) | 범용 문서화·PC 자원 예약·작업 마감 | 3 |
 
 각 분류의 README에 실행 흐름과 공용 스킬 참조를 기록했습니다.
 공용 설계·요약 스킬은 [pipelines.json](skills/pipelines.json)에서 필요한 파이프라인에 함께 연결합니다.
 
 ## 자료 찾기
 
+- [공통 규칙 v5·프로젝트 폴더 구조·work-cycle](docs/global-rules-review-2026-12-30.md): GLOBAL_RULES 검토 결과, 새 프로젝트 생성기, 작업 단위 마감 스킬.
 - [icd-writer 스킬 추가·office-drm-bridge v1.6](docs/icd-writer-skill-2026-11-02.md): ICD 그림·검사 스킬(sdd-uml 엔진), 워커 연산 `icd`.
 - [office-drm-bridge v1.5 Office 그림 내보내기](docs/office-drm-bridge-update-2026-11-02.md): `render` — PowerPoint 슬라이드·Word 쪽·Excel 차트를 그림으로(기본 quarantine).
 - [drmHWP 최신 브리지·HWP 비교](docs/office-drm-bridge-update-2026-10-31.md): 최신본 일치 확인, test_hwpx 의존성 점검과 누락 E2E 드라이버 포함.
@@ -51,7 +52,7 @@ python -B scripts/setup_shared_skills.py
 python -B scripts/setup_shared_skills.py --check
 ```
 
-설정기는 작업공간 `GLOBAL_RULES.md`와 사용자 전역 지침에 공용 탐색 블록을 병합합니다. 드라이브·사용자명·작업공간 경로는 지침에 넣지 않습니다. `AI_SKILLS_HOME`이 설정되어 있으면 해당 ai_skills 저장소를 사용하고, 없으면 작업 프로젝트부터 상위 폴더로 `ai_skills/skills/pipelines.json`을 찾습니다. 작업공간 밖의 worktree에는 `AI_SKILLS_HOME`을 설정합니다. PC에서 저장소를 옮기면 이 설정을 다시 실행하기 전에 기존 링크 위치를 검토합니다. 다른 위치를 가리키는 링크는 자동 교체하지 않습니다.
+설정기는 작업공간 `GLOBAL_RULES.md`와 사용자 전역 지침에 공용 탐색 블록을 병합합니다. 작업공간 `GLOBAL_RULES.md`에는 [공통 규칙](templates/project/GLOBAL_RULES.md) 본문도 함께 넣습니다. 드라이브·사용자명·작업공간 경로는 지침에 넣지 않습니다. `AI_SKILLS_HOME`이 설정되어 있으면 해당 ai_skills 저장소를 사용하고, 없으면 작업 프로젝트부터 상위 폴더로 `ai_skills/skills/pipelines.json`을 찾습니다. 작업공간 밖의 worktree에는 `AI_SKILLS_HOME`을 설정합니다. PC에서 저장소를 옮기면 이 설정을 다시 실행하기 전에 기존 링크 위치를 검토합니다. 다른 위치를 가리키는 링크는 자동 교체하지 않습니다.
 
 경로만 읽기 전용으로 확인할 수도 있습니다.
 
@@ -84,9 +85,9 @@ python scripts/install_skills.py --pipeline engineering --target both --project-
 `doc-writer`의 실행 도구·가짜 COM 시험은 포함되어 있습니다. 기본 한글 서식·표 스타일은 `doc-writer/templates/technical-report/`에 포함하며, 내용 출처·별도 조직 서식·실제 Windows 앱 환경은 대상 프로젝트에서 제공합니다.
 브리지의 `insert`·`figpack`도 대상 도구와 지문이 없으면 거절합니다. [Office 배포 조건](skills/office_document_pipeline/office-drm-bridge/references/deployment.md)을 확인합니다.
 
-새 프로젝트에는 [templates/project/](templates/project/)의 AGENTS.md·CLAUDE.md와 필요한 프로젝트 규칙만 복사합니다. 기본 시작 팩은 공용 스킬을 참조하며 스킬 사본을 포함하지 않습니다. 대장·빈 로그·검증 도구는 추적 규약을 선택한 프로젝트만 사용합니다.
+새 프로젝트는 `python -B scripts/new_project.py --project-root <경로> --name "<이름>"`으로 만듭니다. [templates/project/](templates/project/README.md)의 진입점·프로젝트 규칙·인계 문서 틀과 폴더 구조가 들어가며, 이미 있는 파일은 덮어쓰지 않습니다. 기본 시작 팩은 공용 스킬을 참조하며 스킬 사본을 포함하지 않습니다. 대장·빈 로그·검증 도구는 추적 규약을 선택한 프로젝트만 사용합니다.
 
-시작 팩의 shared 설정과 `skills-manifest.json`은 아래 명령으로 검사합니다. 고정 배포용 21개 스킬 사본이 필요하면 `--mode snapshot --project-root <별도_시작팩>`으로 생성합니다. 사용자가 수정한 배포본은 자동 덮어쓰거나 삭제하지 않습니다. 이전 관리 파일 중 더 이상 필요하지 않은 무수정 파일만 명시한 `--prune`으로 정리합니다.
+시작 팩의 shared 설정과 `skills-manifest.json`은 아래 명령으로 검사합니다. 고정 배포용 22개 스킬 사본이 필요하면 `--mode snapshot --project-root <별도_시작팩>`으로 생성합니다. 사용자가 수정한 배포본은 자동 덮어쓰거나 삭제하지 않습니다. 이전 관리 파일 중 더 이상 필요하지 않은 무수정 파일만 명시한 `--prune`으로 정리합니다.
 
 ```powershell
 python scripts/build_project_template.py

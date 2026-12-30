@@ -9,6 +9,8 @@ import install_skills as installer
 
 BEGIN = "<!-- ai-skills:shared:start -->"
 END = "<!-- ai-skills:shared:end -->"
+DEFAULTS_BEGIN = "<!-- ai-skills:defaults:start -->"
+DEFAULTS_END = "<!-- ai-skills:defaults:end -->"
 GUIDANCE = """## Shared workspace skills
 
 - Resolve the shared library from `AI_SKILLS_HOME` when set (an absolute path to the ai_skills repository). Otherwise, walk from the actual working project upward and use the nearest `ai_skills/skills/pipelines.json`; when working in ai_skills itself, use its own catalog. Do not hard-code a drive, username or PC-specific workspace path.
@@ -20,16 +22,36 @@ GUIDANCE = """## Shared workspace skills
 """
 
 
-def merge_guidance(text):
-    """Replace exactly our marked block, or append it without changing user text."""
-    block = BEGIN + "\n" + GUIDANCE.rstrip() + "\n" + END
-    if text.count(BEGIN) != text.count(END) or text.count(BEGIN) > 1:
+def merge_block(text, begin, end, body):
+    """Replace exactly the marked block, or append it without changing user text."""
+    block = begin + "\n" + body.strip() + "\n" + end
+    if text.count(begin) != text.count(end) or text.count(begin) > 1 or text.find(begin) > text.find(end):
         raise ValueError("Malformed shared-skills managed block; preserve and review it")
-    if BEGIN in text:
-        before, rest = text.split(BEGIN, 1)
-        old, after = rest.split(END, 1)
-        return before + block + after
+    if begin in text:
+        before, rest = text.split(begin, 1)
+        return before + block + rest.split(end, 1)[1]
     return text + ("\n\n" if text and not text.endswith("\n\n") else "") + block + "\n"
+
+
+def merge_guidance(text):
+    return merge_block(text, BEGIN, END, GUIDANCE)
+
+
+def common_defaults():
+    """The starter pack's GLOBAL_RULES.md without its title and its copy of the shared block."""
+    text = (installer.ROOT / "templates/project/GLOBAL_RULES.md").read_text(encoding="utf-8")
+    title, _, body = text.partition("\n")
+    if not title.startswith("# ") or body.count(BEGIN) != 1 or DEFAULTS_BEGIN in body:
+        raise ValueError("Unexpected structure in templates/project/GLOBAL_RULES.md")
+    return body.split(BEGIN, 1)[0].strip()
+
+
+def merge_workspace_rules(text):
+    """Workspace GLOBAL_RULES.md: the common defaults plus the shared block.
+
+    Projects read this file *instead of* their own copy, so it must carry the full defaults.
+    """
+    return merge_guidance(merge_block(text or "# GLOBAL_RULES.md\n", DEFAULTS_BEGIN, DEFAULTS_END, common_defaults()))
 
 
 def guidance_paths(workspace, home, target, codex_home=None):
@@ -74,7 +96,7 @@ def main(argv=None):
                 if parent == boundary:
                     break
             old = path.read_text(encoding="utf-8-sig") if path.exists() else ""
-            new = merge_guidance(old)
+            new = merge_workspace_rules(old) if path.parent == workspace else merge_guidance(old)
             if old != new:
                 pending.append((path, new))
         install_args = ["--scope", "user", "--mode", "link", "--target", args.target,
