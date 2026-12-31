@@ -18,6 +18,8 @@
 ## write_scope
 - <고유 파일·디렉터리 또는 read-only>
 - 공유 정본·로그·대장은 <지정 소유자>만 갱신
+- stage·커밋·push·브랜치 전환은 하지 않음
+- GPU 작업과 1분 넘는 무거운 CPU 작업은 resource-lease로 실행
 
 ## acceptance_criteria
 - <내용·동작·검사 기준; 파일 존재만으로 충분하지 않음>

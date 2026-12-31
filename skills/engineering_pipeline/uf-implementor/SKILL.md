@@ -121,6 +121,7 @@ def uf_<id>_<snake_name>(
 - Run a static I/O chain check: output type/shape of UF-N must match input type/shape of its consumer UF
 - Record each UF implementation status: `IMPLEMENTED` / `STUB` / `BLOCKED`
 - Emit `reports/impl/uf_impl_report_<timestamp>.md`
+- When the work is split among workers, each returns its rows and the main agent writes this one report. Later stages read only the latest report, so separate reports would hide an earlier failure.
 
 ---
 

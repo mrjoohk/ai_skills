@@ -4,7 +4,7 @@ Stage order, gates (G1–G4), user approvals and the way back after a failure ar
 
 This detailed manifest applies only when the full engineering pipeline is selected. Reuse completed artifacts and already resolved user decisions. The main agent keeps task-specific ownership, runtime capacity and final acceptance responsibility.
 
-Role fanout limits are ceilings, not staffing targets. Effective concurrency is bounded by total runtime capacity including the main agent. Same-file outputs use a single owner; workers return distinct fragments. Required human input is satisfied by existing explicit answers; ask only for still-material missing decisions.
+There is no per-stage limit on the number of workers. Start every scope that is ready and independent, up to the capacity defined in `agent-executor`'s `references/reference.md` ("용량"). In a `fanout` block, `worker_writes` lists the only files a worker may change, and `main_writes` lists the shared files that the main agent alone writes from the returned results. With one worker or none, the same split applies: a report has one writer. Required human input is satisfied by existing explicit answers; ask only for still-material missing decisions.
 
 Recoverable failures are triaged within scope. Pause dependent work on a failed required gate, continue independent work, and escalate only real missing information, authorization or external-state blockers. Persistent context/handoff files are used for resumable pipeline execution, not every ordinary request.
 
@@ -33,7 +33,8 @@ failure_policy:
   default: main_triage_then_resume_or_escalate
   retry_limit: 2
 logging:
-  skill_handoffs: .pipeline/handoffs/<timestamp>_<skill>.json
+  skill_handoffs: .pipeline/handoffs/<timestamp>_<skill>_<scope>.json   # 나눠 맡기지 않으면 scope 생략
+  context_writer: main                  # .pipeline/context.json은 메인만 쓴다
 ```
 
 ---
@@ -56,7 +57,7 @@ roles:
 
   - id: verifier
     description: "산출물 검증·리뷰·측정. 독립 컨텍스트로 실행"
-    write_scope: ["reports/**", "review_docs/**", "evidence_pack/**", "results/**", ".pipeline/validations/**", "scripts/eval/**"]
+    write_scope: ["reports/**", "review_docs/**", "evidence_pack/**", "results/**", ".pipeline/validations/**", "scripts/eval/**", "docs/uf_if_debug_map.md", ".github/**"]
     can_fanout: true
     human_in_loop_allowed: false
 ```
@@ -309,8 +310,13 @@ human_in_loop:
 fanout:
   strategy: per-if
   scope_key: parent_if
-  max_parallel: 4
-  write_scope_template: "src/uf/if_<IF-ID>_*.py, tests/unit/test_if_<IF-ID>_*.py"
+  before_dispatch: |
+    메인이 UF마다 <module>을 정해 겹치지 않게 나눈다. 여러 IF가 함께 쓰는 모듈은 한 worker에게 맡기고,
+    그 모듈에 의존하는 worker는 수락 뒤에 시작한다.
+  worker_writes: ["src/uf/<module>.py", "tests/unit/test_<module>.py"]    # 자기에게 배정된 <module>만
+  main_writes: ["reports/impl/uf_impl_report_<timestamp>.md", "__init__.py", "conftest.py", "공용 설정·의존성 파일"]
+  merge_protocol: |
+    worker는 보고서 표의 자기 행과 확인한 입출력 연결을 반환한다. 메인이 보고서 하나로 합치고 worker 사이의 연결을 확인한다.
 
 validator:
   script: "<skill_dir>/scripts/validate_uf_impl.py"
@@ -358,7 +364,14 @@ human_in_loop:
 
 fanout:
   strategy: per-if
-  max_parallel: 4
+  scope_key: IF-ID
+  before_dispatch: |
+    메인이 IF마다 <module>을 정해 겹치지 않게 나눈다. 다른 IF의 결과를 쓰는 IF는 그 IF가 수락된 뒤 시작한다.
+  worker_writes: ["src/if/<module>.py", "tests/integration/test_<module>.py"]    # 자기에게 배정된 <module>만, src/uf/는 읽기 전용
+  main_writes: ["reports/impl/if_integration_report_<timestamp>.md", "__init__.py", "conftest.py", "공용 설정·의존성 파일"]
+  merge_protocol: |
+    worker는 보고서 표의 자기 행을 반환하고 UF 결함은 고치지 않고 보고한다. 메인이 모든 IF를 보고서 하나에 담고
+    G3을 판정한다. 뒤 단계는 가장 최근 보고서만 읽으므로 IF별로 나눠 쓰면 앞선 PARTIAL이 가려진다.
 
 downstream:
   - next: verifier/code-reviewer
@@ -398,11 +411,12 @@ human_in_loop:
   required: false
 
 fanout:
-  strategy: per-file
-  max_parallel: 6
+  strategy: per-file            # 작은 파일은 묶고, 서로 호출하는 파일은 한 worker에게 준다
+  worker_writes: []             # 읽기 전용
+  main_writes: ["reports/review/review_report.md"]
   merge_protocol: |
-    각 서브 파인딩은 FINDING-<FILE>-<N> 네임스페이스로 생성.
-    오케스트레이터가 마지막에 severity 순서로 병합.
+    worker는 FINDING-<FILE>-<N> 번호로 지적을 반환한다.
+    메인이 근거를 확인해 중복을 합치고 severity 순서로 보고서 하나에 쓴다.
 
 downstream:
   - next: builder/uf-implementor           # 통합 코드의 지적이면 builder/if-integrator
@@ -483,7 +497,10 @@ human_in_loop:
 
 fanout:
   strategy: per-task           # evaluation_plan.md 내 task별
-  max_parallel: 3
+  worker_writes: ["scripts/eval/<task>_eval.py", "reports/eval/<task>_<timestamp>.md"]    # 자기 <task>만
+  main_writes: ["evidence_pack/metrics.yaml"]
+  merge_protocol: |
+    worker는 metrics.yaml에 들어갈 자기 지표 항목을 반환한다. 메인이 보고서와 값을 대조해 한 번에 쓴다.
 
 gate: true
 
@@ -527,9 +544,12 @@ human_in_loop:
   required: false
 
 fanout:
-  strategy: per-uf
+  strategy: per-uf              # UF 하나가 작으면 여러 UF를 한 worker에게 묶는다
   scope_key: UF_ID
-  max_parallel: 6
+  worker_writes: ["docs/ai/tasks/<UF_ID>.md"]    # 자기 <UF_ID>만
+  main_writes: ["docs/ai/overview.md", "docs/ai/architecture.md"]
+  merge_protocol: |
+    메인이 overview와 architecture를 먼저 확정해 입력으로 준다. worker는 고칠 점을 발견하면 반환한다.
 
 validator:
   script: "<skill_dir>/scripts/validate_docs.sh"
@@ -560,6 +580,8 @@ modes:
         - path: uf.md | docs/ai/tasks/*.md
     fanout:
       strategy: per-uf
+      worker_writes: ["prompts/cursor/<mode>_<id>.md"]    # 자기 <id>만
+      main_writes: []
   - id: B_fix
     inputs:
       required:
@@ -567,6 +589,8 @@ modes:
           producer: code-reviewer
     fanout:
       strategy: per-finding
+      worker_writes: ["prompts/cursor/<mode>_<id>.md"]    # 자기 <id>만
+      main_writes: []
 
 outputs:
   files:
@@ -778,11 +802,22 @@ def orchestrate(selected_manifest_path):
             main_agent_handle_inline(next_agent)
         else:
             if next_agent.fanout.strategy != "none":
-                scopes = split_scope(ctx, next_agent.fanout)
-                results = spawn_parallel([
-                    spawn(next_agent, scope=s) for s in scopes
-                ])
-                handoff = merge(results, next_agent.fanout.merge_protocol)
+                waiting = split_scope(ctx, next_agent.fanout)   # 쓰기 범위가 겹치지 않는 조각
+                running, accepted = [], []
+                while waiting or running:
+                    # 입력이 수락된 조각을 용량만큼 시작하고, 자리가 나면 다음 것을 잇는다
+                    while has_capacity(running) and (scope := take_ready(waiting, accepted)):
+                        running.append(spawn(next_agent, scope=scope))
+                    if not running:
+                        break                                   # 남은 조각은 막힌 이유와 함께 보고
+                    done = wait_any(running)                    # 멈춘 worker 처리는 agent-executor
+                    running.remove(done)
+                    if accept(done):                            # 실제 변경과 검사를 메인이 확인
+                        accepted.append(done)
+                    else:
+                        triage(done, waiting)                   # 고쳐서 다시 넣거나 막힘으로 기록
+                # 공용 파일(main_writes)은 여기서 메인이 한 번만 쓴다
+                handoff = main_merge(accepted, waiting, next_agent.fanout)
             else:
                 handoff = spawn(next_agent)
 

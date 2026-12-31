@@ -72,5 +72,29 @@ class CatalogConsistencyTests(unittest.TestCase):
         self.assertIn("work-cycle", CATALOG["pipelines"]["engineering"]["skills"])
 
 
+class FanoutTests(unittest.TestCase):
+    MANIFEST = "skills/agent_orchestration/agent-orchestration/references/engineering-manifest.md"
+
+    def test_no_fixed_number_of_workers(self):
+        self.assertNotIn("max_parallel", read(self.MANIFEST))
+
+    def test_split_stages_name_who_writes_each_output(self):
+        """A file whose name does not change per worker must be written by the main agent."""
+        checked = 0
+        for section in re.split(r"(?m)^### ", read(self.MANIFEST))[1:]:
+            if "strategy: per-" not in section:
+                continue
+            checked += 1
+            name = section.split("\n", 1)[0].strip()
+            self.assertEqual(section.count("strategy: per-"), section.count("worker_writes: ["), name)
+            self.assertEqual(section.count("strategy: per-"), section.count("main_writes: ["), name)
+            workers = " ".join(re.findall(r"worker_writes: \[(.*?)\]", section))
+            main = " ".join(re.findall(r"main_writes: \[(.*?)\]", section))
+            for path in re.findall(r"- path: (\S+)", section.split("outputs:", 1)[1].split("human_in_loop:", 1)[0]):
+                per_worker = re.search(r"<(?!timestamp>)[^>]+>", path)
+                self.assertIn(path, workers if per_worker else main, name + ": " + path)
+        self.assertEqual(checked, 6)
+
+
 if __name__ == "__main__":
     unittest.main()

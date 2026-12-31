@@ -100,6 +100,7 @@ Record the integration result in `reports/impl/if_integration_report_<timestamp>
 - Per-IF: entry-point function, UF call sequence, interface match status, test results summary
 - I/O contract compliance: IF-level input/output vs. REQ constraints
 - Action items for any `INTERFACE_ERROR` or unresolved `STUB` UFs
+- When the work is split among workers, each returns its rows and the main agent writes this one report. Later stages read only the latest report, so separate reports would hide an earlier failure.
 
 ---
 
