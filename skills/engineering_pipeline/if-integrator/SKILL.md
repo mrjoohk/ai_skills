@@ -1,6 +1,6 @@
 ---
 name: if-integrator
-description: "Integrates implemented Unit Functions (UFs) into Integration Function (IF) level modules. Generates integration glue code, public API interfaces, integration tests, and validates that the combined UF outputs satisfy the parent IF's I/O contract and acceptance criteria. Trigger when the user says 'integrate UFs into IF', 'build IF module', 'write integration code', 'assemble unit functions', or 'create integration tests'."
+description: 구현된 UF를 IF 모듈로 통합한다. "UF 통합해줘", "IF 모듈 만들어줘", "통합 시험 작성", "integrate UFs into IF", "create integration tests" 요청에 사용한다. 연결 코드, 공개 API, 통합 시험을 만들고 합친 결과가 IF의 입출력 계약과 합격 기준을 만족하는지 확인한다.
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.

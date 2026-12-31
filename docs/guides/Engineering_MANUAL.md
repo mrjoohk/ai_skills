@@ -41,6 +41,9 @@
 
 ## 전체 파이프라인 흐름
 
+> 순서, 관문(G1~G4), 사용자 승인의 정본은 [work-cycle의 단계표](../../skills/general/work-cycle/references/steps.md)다.
+> 아래 그림은 이 매뉴얼의 설명 순서다. eval-planner는 구현 전에 실행해 목표값을 먼저 승인받는다.
+
 ```
 [자연어 문제 기술]
         ↓

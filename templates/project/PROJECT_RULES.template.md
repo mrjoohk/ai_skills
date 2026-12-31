@@ -32,10 +32,11 @@ GLOBAL_RULES.md의 "Project folders"와 다른 것, 저장소 밖에 있는 것�
 
 - commit: ask
 - push: ask
+- branch: current
 - 원격 저장소: <주소, 공개 여부, push하는 브랜치>
 - 커밋하지 않는 것: <.gitignore 밖에서 주의할 것>
 
-값은 ask(승인받고 한다)와 auto(묻지 않고 한다)다. 사용자가 정했을 때만 auto로 바꾸고 날짜를 적는다.
+commit과 push는 ask(승인받고 한다)나 auto(묻지 않고 한다), branch는 current(지금 브랜치)나 new(기본 브랜치면 작업 브랜치를 먼저 만든다)다. 사용자가 정했을 때만 바꾸고 날짜를 적는다.
 
 ## 선택형 추적 설정
 

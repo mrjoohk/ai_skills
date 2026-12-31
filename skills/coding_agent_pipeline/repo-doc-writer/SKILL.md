@@ -1,6 +1,6 @@
 ---
 name: repo-doc-writer
-description: REQ·IF·UF 설계 산출물을 외부 코딩 에이전트가 구현에 사용할 개요·아키텍처·UF별 태스크 Markdown으로 변환하거나 갱신한다. 코딩 에이전트용 문서, docs/ai 갱신, 설계의 저장소 반영, task 문서 요청에 사용한다. 진행 이력·회고 요약은 project-summarizer의 별도 목적을 유지한다.
+description: 코딩 에이전트용 문서, docs/ai 갱신, 설계의 저장소 반영, task 문서 요청에 사용한다. REQ·IF·UF 설계를 외부 코딩 에이전트가 구현에 쓸 개요·아키텍처·UF별 태스크 Markdown으로 바꾸거나 갱신한다. 진행 이력과 회고 요약은 project-summarizer가 한다.
 ---
 
 # Repo Doc Writer

@@ -20,6 +20,7 @@ HANDOFF_BYTES = 20 * 2**10
 RULES_BYTES = 30 * 2**10
 RULE_FILES = ("PROJECT_RULES.md", "GLOBAL_RULES.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md")
 SHOWN_STAGED = 20
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # what a repository without commits is compared with
 
 SECRETS = [
     ("private key", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")),
@@ -31,6 +32,12 @@ SECRETS = [
     ("quoted credential", re.compile(
         r"(?i)(?:password|passwd|secret|token|api_?key)[\"']?\s*[:=]\s*[\"'][^\"'\s<>{}$]{12,}[\"']")),
 ]
+# Unquoted values mean a credential in settings files only; in source code they are ordinary expressions.
+SETTINGS_FILES = re.compile(
+    r"(?i)(?:^|/)(?:\.env[^/]*|[^/]+\.(?:env|ini|cfg|conf|toml|ya?ml|properties|sh|ps1|cmd|bat))$")
+SETTINGS_SECRETS = [*SECRETS, ("unquoted credential", re.compile(
+    r"(?im)^[ \t]*(?:-[ \t]+)?(?:export[ \t]+|set[ \t]+|\$env:)?[\w.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key)"
+    r"[ \t]*[:=][ \t]*(?=\S*[0-9])(?=\S*[A-Za-z])[A-Za-z0-9_+/=.~!@%^&*-]{12,}[ \t]*(?:[#;].*)?$"))]
 SECRET_NAMES = re.compile(
     r"(?i)(?:^|/)(?:\.env(?:\.(?!example$|sample$|template$)[^/]+)?|auth\.json|\.?credentials\.json|id_(?:rsa|ed25519)"
     r"|[^/]+\.(?:pem|pfx|p12))$")
@@ -49,11 +56,12 @@ def git(root, *args, check=True):
 
 
 def scan_text(path, text, first_line=1):
-    if not any(pattern.search(text) for _, pattern in SECRETS):  # the usual case, much faster than line by line
+    patterns = SETTINGS_SECRETS if SETTINGS_FILES.search(path) else SECRETS
+    if not any(pattern.search(text) for _, pattern in patterns):  # the usual case, much faster than line by line
         return []
     return [{"file": path, "line": number, "kind": kind}
             for number, line in enumerate(text.splitlines(), first_line)
-            for kind, pattern in SECRETS if pattern.search(line)]
+            for kind, pattern in patterns if pattern.search(line)]
 
 
 def scan_diff(diff):
@@ -78,14 +86,14 @@ def names(output):
     return [name for name in output.split("\0") if name]
 
 
-def inspect(root, mode="worktree", now=None):
+def inspect(root, mode="worktree", now=None, paths=()):
+    start = root  # paths are relative to where the caller stands, as they are for git commit
     root = Path(git(root, "rev-parse", "--show-toplevel").strip())
     git_dir = Path(git(root, "rev-parse", "--absolute-git-dir").strip())
     has_head = bool(git(root, "rev-parse", "--verify", "--quiet", "HEAD", check=False))
     upstream = git(root, "rev-parse", "--abbrev-ref", "@{upstream}", check=False).strip()
     untracked = names(git(root, "ls-files", "--others", "--exclude-standard", "-z"))
-    # Before the first commit there is no HEAD; the index is all there is to compare.
-    base = ["HEAD"] if has_head else ["--cached"]
+    base = ["HEAD" if has_head else EMPTY_TREE]
     tracked = names(git(root, "diff", "--name-only", "-z", "--no-renames", *base))
     staged = names(git(root, "diff", "--cached", "--name-only", "-z", "--no-renames"))
     result = {"root": str(root), "mode": mode, "branch": git(root, "branch", "--show-current").strip() or "(detached)",
@@ -105,6 +113,19 @@ def inspect(root, mode="worktree", now=None):
     if mode == "staged":
         files = names(git(root, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=d"))
         diff = git(root, "diff", "--cached", *options)
+        unstaged = len(names(git(root, "diff", "--name-only", "-z", "--no-renames")))
+        if unstaged:
+            result["warnings"].append(f"UNSTAGED: {unstaged} changed file(s) are not in this check; "
+                                      "a commit that names paths takes them from the folder, so check it with --paths")
+    elif mode == "paths":
+        # git commit -- <paths> records the files as they are in the folder, whatever is staged.
+        files = names(git(start, "diff", "--name-only", "-z", "--no-renames", *base, "--", *paths))
+        extra = names(git(start, "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", *paths))
+        diff = git(start, "diff", *options, *base, "--", *paths)
+        if not files and not extra:
+            raise CheckError("Nothing to commit in the given paths")
+        if extra:
+            result["warnings"].append(f"NOT ADDED: {len(extra)} new file(s) in these paths; git add them first")
     elif mode == "unpushed":
         if not upstream:
             raise CheckError("No upstream branch; set one or review the commits by hand")
@@ -166,7 +187,7 @@ def report(result):
         print(f"  {item['file']} {item['mb']} MB")
     for line in result["warnings"]:
         print("WARN " + line)
-    if result["mode"] != "unpushed":
+    if result["mode"] not in ("unpushed", "paths"):
         for name in result["staged"][:SHOWN_STAGED]:
             print("  staged " + name)
         if len(result["staged"]) > SHOWN_STAGED:
@@ -182,11 +203,12 @@ def main(argv=None):
     parser.add_argument("--project-root", type=Path, default=Path.cwd())
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--staged", action="store_const", dest="mode", const="staged", help="Check what will be committed")
+    scope.add_argument("--paths", nargs="+", metavar="PATH", help="Check what git commit -- PATH... will record")
     scope.add_argument("--unpushed", action="store_const", dest="mode", const="unpushed", help="Check what will be pushed")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
-        result = inspect(args.project_root, args.mode or "worktree")
+        result = inspect(args.project_root, "paths" if args.paths else args.mode or "worktree", paths=args.paths or ())
     except (CheckError, OSError, subprocess.TimeoutExpired) as exc:
         print("ERROR: " + str(exc), file=sys.stderr)
         return 2

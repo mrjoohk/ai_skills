@@ -1,9 +1,6 @@
 ---
 name: travel-planner-html
-description: >
-  여행 계획을 공유 가능한 단일 HTML 파일(탭형 일정 타임라인 + Leaflet.js 지도 +
-  체크리스트)로 생성한다. Trigger: "여행 계획 HTML로 만들어줘", "공유용 여행 계획 파일",
-  "여행 일정 시각화", "지도 포함 여행 플래너", 여행 계획 대화 후 "이거 HTML로 뽑아줘".
+description: 여행 계획을 공유용 HTML 파일 하나로 만든다. "여행 계획 HTML로 만들어줘", "여행 일정 시각화", "지도 포함 여행 플래너", "공유용 여행 계획 파일", 여행 이야기 뒤 "이거 HTML로 뽑아줘"에 사용한다. 탭형 일정, Leaflet 지도, 체크리스트가 들어간다.
 ---
 
 # travel-planner-html

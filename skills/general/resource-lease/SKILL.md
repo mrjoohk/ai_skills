@@ -1,6 +1,6 @@
 ---
 name: resource-lease
-description: 한 PC를 여러 세션·프로젝트가 함께 쓸 때 GPU와 긴 CPU 작업을 작업공간 공용 예약 파일로 예약하고 실행한다. GPU를 쓰는 학습·추론·평가(Ollama 같은 로컬 LLM 호출 묶음 포함), 1분 넘는 무거운 CPU 작업(전체 시험·실험·벤치마크) 전에, 또는 "GPU 점유", "자원 예약", "resource lease", "누가 GPU 쓰고 있나", "작업 멈췄나", "끊긴 작업 이어서" 요청에 사용한다.
+description: GPU 작업과 1분 넘는 무거운 CPU 작업을 예약하고 실행한다. "GPU 점유", "자원 예약", "누가 GPU 쓰고 있나", "작업 멈췄나", "끊긴 작업 이어서", "resource lease" 요청에도 사용한다. 학습·추론·평가(Ollama 같은 로컬 LLM 호출 묶음 포함), 전체 시험·실험·벤치마크 전에 쓴다. 한 PC의 여러 세션·프로젝트가 예약 파일 하나를 함께 쓴다.
 ---
 
 # Resource Lease

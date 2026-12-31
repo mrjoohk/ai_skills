@@ -1,17 +1,6 @@
 ---
 name: exp-runner
-description: >
-  Executes experiments defined in rd/evaluation_plan.md and produces the raw result
-  data + provenance records that eval-runner consumes. Fills the pipeline gap between
-  eval-planner (plan) and eval-runner (metric computation): fixes seeds and environment,
-  runs training/inference/simulation commands per scenario, and writes
-  evidence_pack/runs.yaml, evidence_pack/env.yaml, and results/{exp_id}/ outputs.
-  Trigger when the user says "실험 돌려줘", "실험 실행", "run experiments",
-  "execute the evaluation plan", "베이스라인 돌려줘", "학습 실행하고 기록해줘",
-  "사전 등록", "고정하고 실행", "preregister",
-  or when evaluation_plan.md exists but no experiment results/runs.yaml exist yet.
-  Also trigger before eval-runner when the user asks to compare models but no
-  result data has been produced.
+description: 실험을 실행하고 결과와 실행 기록을 남긴다. "실험 돌려줘", "베이스라인 돌려줘", "사전 등록", "고정하고 실행", "학습 실행하고 기록해줘", "run experiments", "preregister" 요청에 사용한다. evaluation_plan.md대로 시드와 환경을 고정해 돌리고 evidence_pack/runs.yaml, env.yaml, results/를 쓴다. 모델 비교를 요청했는데 결과 데이터가 없을 때 eval-runner보다 먼저 쓴다.
 ---
 
 # Exp-Runner — Experiment Execution & Provenance

@@ -101,6 +101,51 @@ class CycleCheckTests(unittest.TestCase):
         self.git("add", "a.txt")
         self.assertEqual(self.run_main("--staged")[0], 1)
 
+    def test_paths_checks_what_a_path_commit_records(self):
+        self.commit()
+        self.commit("sub/b.txt", "one\n")
+        self.write("a.txt", TOKEN)                      # changed, not staged
+        code, out = self.run_main("--staged")
+        self.assertEqual(code, 0)
+        self.assertIn("UNSTAGED", out)                  # the staged check says what it did not see
+        self.assertEqual(self.run_main("--paths", "a.txt")[0], 1)
+        self.write("sub/b.txt", "two\n")
+        self.assertEqual(self.run_main("--paths", "sub/b.txt")[0], 0)
+        self.git("add", "a.txt")
+        self.write("a.txt", "clean\n")                  # the folder wins over the index
+        self.assertEqual(self.run_main("--paths", "a.txt")[0], 0)
+
+    def test_paths_are_relative_to_the_given_folder(self):
+        self.commit("sub/b.txt", "one\n")
+        self.write("sub/b.txt", TOKEN)
+        self.write("sub/new.txt", TOKEN)
+        result = check.inspect(self.repo / "sub", "paths", paths=["b.txt", "new.txt"])
+        self.assertEqual({x["file"] for x in result["secrets"]}, {"sub/b.txt", "sub/new.txt"})
+        self.assertIn("NOT ADDED", result["warnings"][0])
+
+    def test_paths_without_a_change_is_an_error_not_a_pass(self):
+        self.commit()
+        self.assertEqual(self.run_main("--paths", "a.txt")[0], 2)
+        self.assertEqual(self.run_main("--paths", "typo.txt")[0], 2)
+
+    def test_edit_after_add_is_seen_before_the_first_commit(self):
+        self.write("a.txt", "fine\n")
+        self.git("add", "a.txt")
+        self.write("a.txt", TOKEN)
+        self.assertEqual(self.run_main()[0], 1)
+        self.assertEqual(self.run_main("--paths", "a.txt")[0], 1)
+
+    def test_unquoted_credential_in_settings_files_only(self):
+        value = "abcdEFGH" + "1234567890"
+        for name, text in (("a.ini", "API_KEY=" + value), ("b.yaml", "db:\n  password: " + value + "  # note"),
+                           ("c.sh", "export MY_TOKEN=" + value), (".env.example", "SECRET=" + value)):
+            self.assertEqual([x["kind"] for x in check.scan_text(name, text)], ["unquoted credential"], name)
+        for name, text in (("a.py", "token = get_token_v2()"), ("a.py", "api_key = " + value),
+                           ("b.yaml", "token: ${{ secrets.DEPLOY_TOKEN_2 }}"), ("b.yaml", "max_tokens: 123456789012"),
+                           ("c.toml", "token_file = " + value), ("d.ini", "password=<your-password-1>"),
+                           ("d.ini", "password=\nother1=" + value)):
+            self.assertEqual(check.scan_text(name, text), [], text)
+
     def test_unpushed_finds_a_secret_that_a_later_commit_removed(self):
         self.commit()
         self.add_upstream()

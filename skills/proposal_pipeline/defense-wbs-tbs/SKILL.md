@@ -1,13 +1,6 @@
 ---
 name: defense-wbs-tbs
-description: >
-  방산 연구 제안서용 WBS(작업분류체계), TBS(기술분류체계), 추진 일정(간트차트), 마일스톤 표를 생성하고 PPTX 슬라이드 및 xlsx로 만든다.
-  MANDATORY TRIGGERS: "WBS 만들어줘", "TBS 만들어줘", "간트차트", "추진 일정", "마일스톤",
-  "작업분류체계", "기술분류체계", "일정 계획 표", "연구 일정", "WBS 다이어그램".
-  방산 제안서에서 WBS, TBS, 간트차트, 일정 표가 언급되면 이 스킬을 사용할 것.
-  경계: 이 스킬은 WBS/TBS/일정의 "다이어그램·간트·xlsx 시각화" 전담. 3장 본문의 WBS/TBS
-  표 서술은 defense-proposal-writer(section=tech-analysis), 4장 일정 서술·성과평가는
-  defense-proposal-writer(section=research-plan) 소관 — 시각화 요청이면 이 스킬을 사용.
+description: 방산 제안서용 WBS·TBS·일정표를 그림과 xlsx로 만든다. "WBS 만들어줘", "TBS 만들어줘", "간트차트", "추진 일정", "마일스톤", "작업분류체계", "기술분류체계", "연구 일정" 요청에 사용한다. PPTX 슬라이드와 xlsx를 낸다. 본문의 WBS/TBS 서술(tech-analysis)과 일정 서술·성과평가(research-plan)는 defense-proposal-writer가 한다.
 ---
 
 # Defense WBS/TBS 스킬

@@ -81,7 +81,8 @@
         "ci-evidence-automation",
         "fresh-eyes-auditor",
         "code-reviewer",
-        "project-summarizer"
+        "project-summarizer",
+        "work-cycle"
       ],
       "optional_skills": [
         "gpu-hpc-guard",
@@ -177,7 +178,8 @@
         "context-engineering",
         "agent-orchestration",
         "agent-executor",
-        "project-summarizer"
+        "project-summarizer",
+        "work-cycle"
       ]
     },
     "artifacts": {
@@ -456,6 +458,7 @@
       "code-reviewer",
       "project-summarizer",
       "work-cycle",
+      "resource-lease",
       "obscura-browser"
     ],
     "targets": [

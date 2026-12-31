@@ -173,17 +173,23 @@ global sequential barrier: downstream work waits for its required predecessor ar
 items in the same stage can fan out. The main agent owns shared integration, assigns one writer per file and enforces the
 total runtime capacity. Reuse completed, accepted stages instead of rerunning the entire pipeline.
 
+The order of the stages, gates G1–G4 and the points that need the user's approval are kept in one place: the
+`work-cycle` skill's `references/steps.md` ("설계·구현 단계"). The table below only lists what each skill turns into what.
+
 | Skill | Stages | Input → Output |
 |---|---|---|
 | `req-elicitor` | **1–4** (entry point) | problem description → `requirements.md` |
 | `if-designer` | **5–6** | `requirements.md` → `if_list.md` + `if_decomposition.md` |
-| `uf-designer` | **7** | `if_decomposition.md` → `uf.md` |
-| `uf-chain-validator` | **7.5** | `uf.md` + `if_list.md` → coverage review |
+| `uf-designer` | **7–7.5** | `if_decomposition.md` → `uf.md` + `uf_if_coverage_review.md` |
+| `uf-chain-validator` | After 7.5, and after integration | `uf.md` + `if_list.md` (+ code, tests, evidence) → 3-gate report |
 | `uf-if-debug-mapper` | **6–7** (debug) | UF/IF artifacts → debug map |
 | `uf-implementor` | After Stage 7.5 | `uf.md` → implemented UF code |
 | `if-integrator` | After UF implementation | UF code → IF-level modules |
 | `eval-planner` | **8** | REQ/UF/IF blocks → `rd/evaluation_plan.md` |
-| `eval-runner` | After Stage 8 | evaluation plan + results → metrics report |
+| `exp-runner` | After integration | evaluation plan → `evidence_pack/runs.yaml` + `results/` |
+| `eval-runner` | After the runs | evaluation plan + results → metrics report |
+| `code-reviewer` | After implementation and integration | code + contracts → `review_report.md` |
+| `fresh-eyes-auditor` | After Stages 4 and 7 | design files → independent advisory audit |
 | `ci-evidence-automation` | Stage 8+ | test results → evidence pack |
 | `agent-orchestration` | All stages | applies agent role distribution |
 

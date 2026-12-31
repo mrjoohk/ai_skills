@@ -1,18 +1,6 @@
 ---
 name: theory-decomposer
-description: >
-  Reconstructs a domain theory's equations and dynamics when no (or partial) open-source
-  reference exists: checks source availability first, then recursively decomposes the theory
-  into atomic sub-theories using explicit stopping criteria, writes each as an EQ Block
-  (UF Block superset with Equation, Assumptions, Validity Domain, Source), and gates the
-  merge with unit/dimension/frame/assumption-compatibility and coupling-term coverage checks
-  so the existing pipeline (uf-implementor → if-integrator) can implement and merge them
-  into the original dynamics. Trigger when the user says "이론 분해해줘", "이론 쪼개줘",
-  "수식 유도해줘", "수식 머지", "동역학 만들어줘", "동역학 유도", "지배방정식 도출",
-  "theory decomposition", "derive dynamics", "equation merge", or wants to build a
-  physics/domain model without a reference implementation. Also trigger when the user has
-  a theory or phenomenon description and wants equation-level design artifacts
-  (eq.md, theory_tree.md) before implementation.
+description: 참고 구현이 없는 이론의 수식·동역학을 도출한다. "이론 분해해줘", "수식 유도해줘", "동역학 만들어줘", "지배방정식 도출", "수식 머지", "derive dynamics" 요청에 사용한다. 공개 구현이 있는지 먼저 확인하고, 이론을 원자 단위로 나눠 가정·유효 범위·출처가 있는 EQ Block(eq.md, theory_tree.md)으로 쓴다. 단위·좌표계·가정 호환과 결합 항 누락을 검사해 uf-implementor로 넘긴다.
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.

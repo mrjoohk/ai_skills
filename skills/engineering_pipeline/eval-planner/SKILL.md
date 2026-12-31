@@ -1,6 +1,6 @@
 ---
 name: eval-planner
-description: "Designs domain-appropriate evaluation metrics, thresholds, and benchmark plans from REQ/UF/IF blocks or design documents. Use as the dedicated entry point for core-engineering Stage 8. Trigger when the user asks to define evaluation criteria, set acceptance thresholds, plan benchmarks, or translate requirements into measurable metrics — even if they don't explicitly mention 'Stage 8' or 'evaluation plan'. Also trigger when a design document exists and the user wants to know how to measure success. Boundary: engineering evaluation design only — defense-proposal KPI/SoA benchmarking belongs to defense-kpi-benchmark."
+description: 평가 지표·목표값·벤치마크 계획을 설계한다(Stage 8). "평가 계획 세워줘", "평가 기준 정해줘", "성공을 어떻게 재지", "define evaluation criteria" 요청에 사용한다. REQ·UF·IF나 설계 문서를 측정할 수 있는 지표로 바꿔 evaluation_plan.md를 쓴다. 제안서의 KPI·SoA 조사는 defense-kpi-benchmark가 한다.
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.

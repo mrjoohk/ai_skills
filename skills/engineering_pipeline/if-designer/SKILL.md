@@ -1,16 +1,6 @@
 ---
 name: if-designer
-description: >
-  Executes core-engineering Stages 5–6: reads requirements.md (REQ Blocks) and
-  produces if_list.md (Integration Function definitions with I/O contracts) and
-  if_decomposition.md (IF→UF candidate tree with dependency graph). This is the
-  bridge between requirements and implementation — it translates what the system
-  must do into a concrete module boundary design. Trigger when the user says
-  "IF 설계해줘", "인터페이스 설계", "if_list 만들어줘", "시스템 경계 설계", "IF 분해해줘",
-  "IF decomposition", "모듈 경계 잡아줘", or after req-elicitor has produced
-  requirements.md and the user wants to proceed to Stage 5–6. Also trigger when
-  the user provides requirements.md and wants to know how to break the system
-  into integration functions before implementing UFs.
+description: 요구사항에서 시스템 경계와 IF를 설계한다(Stage 5–6). "IF 설계해줘", "인터페이스 설계", "모듈 경계 잡아줘", "IF 분해해줘", "시스템 경계 설계", "if_list 만들어줘", "IF decomposition" 요청이나 requirements.md가 승인된 다음에 사용한다. 입출력 계약이 있는 if_list.md와 IF→UF 후보 트리 if_decomposition.md를 쓴다.
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.

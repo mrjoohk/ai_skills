@@ -1,16 +1,6 @@
 ---
 name: cursor-task-formatter
-description: >
-  Converts UF Block definitions (from rd/uf.md) or code review findings (from code-reviewer)
-  into ready-to-paste task prompts for any external coding agent (Cursor Composer, Windsurf,
-  Copilot Workspace, Codex/Gemini CLI, etc. — "Cursor" is the canonical example). Produces
-  structured, self-contained prompts that any coding agent can act on without additional
-  context. Trigger when the user says "Cursor 프롬프트 만들어줘", "코딩 에이전트 프롬프트
-  만들어줘", "구현 지시서 써줘", "task prompt 생성해줘", "fix prompt 만들어줘", "에이전트에
-  넘겨줄 내용 만들어줘", or after uf-designer or code-reviewer has produced output and the
-  user wants to move to the implementation/fix step with an external coding agent. Also
-  trigger when the user has a UF spec or review result and wants to know exactly what to
-  paste into their coding agent.
+description: 외부 코딩 에이전트에 붙여 넣을 구현·수정 프롬프트를 만든다. "Cursor 프롬프트 만들어줘", "구현 지시서 써줘", "fix prompt 만들어줘", "task prompt 생성해줘", "에이전트에 넘겨줄 내용 만들어줘" 요청에 사용한다. UF 명세(rd/uf.md)나 code-reviewer의 지적을 Cursor, Windsurf, Copilot, Codex·Gemini CLI 등이 추가 맥락 없이 실행할 수 있는 프롬프트로 바꾼다.
 ---
 
 # Cursor-Task-Formatter (coding-agent task formatter)

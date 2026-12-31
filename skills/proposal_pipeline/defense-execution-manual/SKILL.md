@@ -1,14 +1,6 @@
 ---
 name: defense-execution-manual
-description: >
-  방산 연구 제안서 스킬 수트의 실행 매뉴얼을 자동 생성하는 스킬.
-  연구 주제(과제명)를 입력하면 제안서 공통 스킬과 defense-proposal-writer의 5개 section을
-  어떤 순서로, 어떤 입력값으로 실행해야 하는지
-  단계별 실행 매뉴얼 Word 문서(.docx)를 생성한다.
-  MANDATORY TRIGGERS: "실행 매뉴얼 만들어줘", "매뉴얼 작성", "스킬 사용 방법",
-  "어떻게 쓰면 돼", "how to use skills", "execution manual", "스킬 실행 순서",
-  "제안서 작성 가이드", "주제 넣고 매뉴얼". 연구 주제를 주고 제안서 작성 절차를
-  안내받고 싶을 때 반드시 이 스킬을 사용할 것.
+description: 방산 제안서 스킬의 실행 순서 매뉴얼(.docx)을 만든다. "실행 매뉴얼 만들어줘", "스킬 실행 순서", "제안서 작성 가이드", "스킬 사용 방법", "주제 넣고 매뉴얼", "execution manual" 요청에 사용한다. 연구 주제를 받아 제안서 공통 스킬과 defense-proposal-writer의 다섯 section을 어떤 순서와 입력으로 실행할지 안내한다.
 ---
 
 # Defense Execution Manual 스킬

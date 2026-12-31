@@ -1,15 +1,6 @@
 ---
 name: req-elicitor
-description: >
-  Executes core-engineering Stages 1–4: transforms a natural-language problem description
-  into four structured design artifacts — problem_statement.md, clarification_log.md,
-  assumptions_and_constraints.md, and requirements.md (REQ Blocks with observable
-  Given/When/Then acceptance criteria). This is the mandatory entry point for every
-  new core-engineering project. Trigger whenever the user describes a problem they want
-  to design or engineer, says things like "문제 정의해줘", "요구사항 뽑아줘", "REQ 써줘",
-  "requirements 만들어줘", "프로젝트 시작", "설계 시작", or provides a problem background
-  and wants to proceed with structured engineering. Also trigger before running
-  if-designer or uf-implementor when no requirements.md exists yet.
+description: 문제 설명에서 요구사항을 뽑는다(Stage 1–4). "요구사항 뽑아줘", "문제 정의해줘", "설계 시작", "REQ 써줘", "프로젝트 시작", "requirements 만들어줘" 요청이나 requirements.md 없이 설계·구현을 시작하려 할 때 사용한다. problem_statement, clarification_log, assumptions_and_constraints, 그리고 관찰 가능한 합격 기준이 있는 requirements.md를 쓴다.
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.

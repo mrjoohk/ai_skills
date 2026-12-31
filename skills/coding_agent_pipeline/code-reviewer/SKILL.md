@@ -1,16 +1,6 @@
 ---
 name: code-reviewer
-description: >
-  Performs structured code review against UF/IF contracts, requirements, and coding standards.
-  Produces a prioritized finding report that cursor-task-formatter can turn into fix prompts
-  for any external coding agent. Implementation-agent-agnostic: reviews code the same way
-  whether it was written by Cursor, Windsurf, Copilot, another agent, or a human.
-  Trigger when the user says "코드 리뷰해줘", "리뷰 해줘", "구현 검토해줘", "코드 확인해줘",
-  "review this code", "PR 리뷰", "버그 찾아줘", "개선점 찾아줘", or after a coding agent has
-  finished implementing UFs and the user wants to validate the result before merging.
-  Also trigger when the user shares code files and asks for quality, correctness, or
-  contract compliance checks. Do NOT wait for the user to say "code review" specifically
-  — trigger whenever new implementation is ready and the user wants feedback.
+description: 코드의 계약·논리·품질을 리뷰한다. "코드 리뷰해줘", "구현 검토해줘", "버그 찾아줘", "PR 리뷰", "코드 확인해줘", "개선점 찾아줘", "review this code" 요청이나 구현이 끝나 병합 전에 확인할 때 사용한다. 누가 구현했든 UF/IF 계약과 요구사항에 대조해 심각도별 지적을 review_report.md로 낸다. 체인 연결과 증거 검사는 uf-chain-validator가 한다.
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.
@@ -20,9 +10,8 @@ Path examples below use the new-project convention. Honor user-specified and exi
 Reviews code against three lenses: contract compliance, logic correctness, and code quality.
 Outputs a structured finding report that feeds directly into `cursor-task-formatter`.
 
-> **경계**: 외부 코딩 에이전트 구현물의 계약·품질 리뷰는 이 스킬, Claude 구현물
-> (uf-implementor 경로)의 체인 무결성·증적 검증은 `uf-chain-validator` 소관.
-> 관점이 다르므로(3-렌즈 vs 3-Gate) 혼합 프로젝트에서는 병행 가능.
+> **경계**: 이 스킬은 누가 구현했든 코드의 계약·논리·품질을 본다. UF 체인의 연결, 검증 소유권, 증거가
+> 갖춰졌는지는 `uf-chain-validator`가 본다. 관점이 다르므로(3-렌즈, 3-Gate) 한쪽 통과가 다른 쪽을 대신하지 않는다.
 
 > **Read `references/review_criteria.md`** for the full checklist before reviewing.
 
@@ -99,7 +88,8 @@ Fix: <what correct code should do>
 4. Write the report using the template
 5. At the end, print a **Review Summary** line:
    `Summary: N critical, N warnings, N suggestions — [PASS/NEEDS WORK]`
-6. If findings exist, note: "Run cursor-task-formatter on this report to generate Cursor fix prompts."
+6. If findings exist, name the next step: code written in this pipeline goes back to `uf-implementor` (or `if-integrator`
+   for integration code); for code written by an external coding agent, run `cursor-task-formatter` on this report.
 
 ---
 

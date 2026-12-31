@@ -1,6 +1,6 @@
 ---
 name: deliverable-writer
-description: 연구과제 산출물(SSS·SRS·HRS·SDD·ICD·SUM·STD/STR·ATD/ATR 등 한/글 기술문서)의 시작 명세를 과제 값 한 곳(project_facts.json)과 공통 템플릿에서 만들고(new_spec — 표지·이력서·1·2장), 쓰기 전·뒤에 검사한다 — 내용 명세(.md)의 공통 장 제목·캡션 표기·일자 꼴·참조를 쓰기 전에 보고(check_spec), 쓴 문서의 평문 PDF 에서 목차·표목차·그림목차 쪽, 남은 자리표시, 빈 쪽, 겹친 캡션을 본다(check_pdf). "산출물 검사", "목차 쪽 확인", "PDF 대조", "명세 검사", "완료 보고 전 확인", "새 산출물 명세 시작", "공통 템플릿", "project_facts"에 사용한다. 문서 쓰기는 doc-writer·office-drm-bridge 가 한다.
+description: 연구과제 산출물(SSS·SRS·SDD·ICD·SUM 등)의 명세를 시작하고 검사한다. "산출물 검사", "새 산출물 명세 시작", "명세 검사", "목차 쪽 확인", "PDF 대조", "완료 보고 전 확인", "공통 템플릿", "project_facts"에 사용한다. HRS·STD/STR·ATD/ATR도 다룬다. 과제 값 한 곳과 공통 템플릿으로 명세를 만들고(new_spec), 쓰기 전 명세(check_spec)와 쓴 뒤 PDF(check_pdf)를 본다. 문서 쓰기는 doc-writer·office-drm-bridge가 한다.
 ---
 
 # 산출물 시작 명세와 쓰기 전·뒤 검사

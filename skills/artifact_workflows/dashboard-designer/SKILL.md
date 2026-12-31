@@ -1,18 +1,6 @@
 ---
 name: dashboard-designer
-description: >
-  Turns a vague "I want a web dashboard" request into a concrete GUI specification
-  and a working HTML scaffold. Runs a structured 6-axis interview (purpose/data,
-  layout archetype, interaction model, visualization widgets, tech stack, style),
-  writes a machine-readable dashboard_spec.md, picks the right archetype template,
-  and emits a runnable starter. Use this whenever the user mentions building a web
-  dashboard, a training-metrics viewer, a TensorBoard embed, a simulation log
-  playback UI, a model/object inspector, a monitoring panel, or says things like
-  "대시보드 만들어줘", "web 기반 대시보드", "로그 뷰어", "시뮬레이션 플레이백 UI",
-  "학습 지표 보는 화면", "객체 클릭하면 정보 뜨는 패널", "TensorBoard 임베딩",
-  "dashboard spec 만들어줘", "GUI 형식화", even when they don't explicitly use
-  the word "dashboard". Also use before running repo-doc-writer or uf-designer
-  when the frontend/GUI design isn't fixed yet.
+description: 웹 대시보드의 화면 명세와 실행되는 HTML 틀을 만든다. "대시보드 만들어줘", "로그 뷰어", "학습 지표 보는 화면", "시뮬레이션 플레이백 UI", "객체 클릭하면 정보 뜨는 패널", "TensorBoard 임베딩", "GUI 형식화", "dashboard spec" 요청에 사용한다. 여섯 항목(목적·데이터, 배치, 상호작용, 위젯, 기술, 모양)을 물어 dashboard_spec.md를 쓰고 맞는 템플릿으로 시작 코드를 낸다. 모니터링 패널이나 모델·객체 조회 화면, UF 설계 전에 화면이 정해지지 않은 경우에도 쓴다.
 ---
 
 # Dashboard-Designer — Web Dashboard GUI Formalizer

@@ -1,15 +1,6 @@
 ---
 name: defense-rfp-generator
-description: >
-  연구 주제만 있고 RFP(공모 문서)가 없을 때, 유사 국내외 프로그램을 웹에서 조사하여
-  합성 RFP(공모 문서)를 자동 생성하는 스킬. 과제명을 입력하면 유사 DARPA/AFRL/NATO/방위사업청
-  프로그램을 5~7개 검색·분석하고, 현실적인 기술 요구사항·평가 배점·납품물·일정이
-  담긴 RFP 문서(.docx)와 분석 요약(.md)을 생성한다.
-  MANDATORY TRIGGERS: "RFP 만들어줘", "공모 문서 만들어줘", "RFP가 없어", "RFP 없는데",
-  "유사 프로그램 찾아줘", "비슷한 RFP", "과제 공고 만들어줘", "rfp generator",
-  "모의 RFP", "합성 RFP", "주제만 있어", "공모문서 없음". RFP 없이 제안서 작성을
-  시작하려는 상황이면 반드시 이 스킬을 사용할 것. defense-proposal-prep 스킬 실행
-  전에 이 스킬을 먼저 실행하도록 안내한다.
+description: RFP가 없을 때 연구 주제로 합성 RFP를 만든다. "RFP 만들어줘", "RFP가 없어", "비슷한 RFP", "공모 문서 만들어줘", "모의 RFP", "유사 프로그램 찾아줘", "과제 공고 만들어줘", "주제만 있어" 요청에 사용한다. 유사 국내외 프로그램 5~7개를 조사해 기술 요구사항·평가 배점·납품물·일정이 담긴 RFP(.docx)와 분석 요약(.md)을 쓴다. defense-proposal-prep보다 먼저 실행한다.
 ---
 
 # Defense RFP Generator 스킬

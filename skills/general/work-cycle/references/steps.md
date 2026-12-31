@@ -36,16 +36,27 @@
 
 프로젝트가 이미 REQ → IF → UF 단계를 쓰거나 사용자가 그 방식을 골랐을 때만 쓴다. 작은 수정에 적용하지 않는다. 프로젝트에 정한 순서가 있으면 그것이 먼저다.
 
+단계의 순서, 관문, 사용자 승인은 **이 표가 정본**이다. 각 스킬은 자기 단계의 방법을, `agent-orchestration`의 engineering manifest는 위임할 때의 입력·출력·동시 실행만 정한다. 서로 다르면 이 표를 따른다.
+
 | 단계 | 스킬 | 산출물 | 마감 전 확인 |
 |---|---|---|---|
-| 요구사항 | `req-elicitor` | `rd/requirements.md` | `fresh-eyes-auditor` 감사 |
-| IF 설계 | `if-designer` | `rd/if_list.md`, `rd/if_decomposition.md` | **사용자 승인** |
-| UF 설계 | `uf-designer` | `rd/uf.md` | `uf-chain-validator` 설계 검사, 감사 |
-| 평가 계획 | `eval-planner` | `rd/evaluation_plan.md` | 기준값은 사용자 승인 |
-| 구현 | `uf-implementor` | `src/`, `tests/` | 시험, `code-reviewer` |
-| 통합 | `if-integrator` | 통합 코드와 시험 | 통합 시험 |
-| 검증 | `uf-chain-validator` | 3-Gate 보고 | 세 Gate 결과를 따로 보고 |
+| 요구사항 | `req-elicitor` | `rd/requirements.md` | G1: 막는 미해결 질문 없음. `fresh-eyes-auditor` 감사. **요구사항과 합격 기준 사용자 승인** |
+| IF 설계 | `if-designer` | `rd/if_list.md`, `rd/if_decomposition.md` | REQ마다 IF가 있음. **사용자 승인** |
+| UF 설계 | `uf-designer` | `rd/uf.md`, `rd/uf_if_coverage_review.md` | G2: `UNCOVERED` 없음. `uf-chain-validator` 설계 검사, 감사 |
+| 평가 계획 | `eval-planner` | `rd/evaluation_plan.md` | **목표값 사용자 승인** |
+| 구현 | `uf-implementor` | 코드와 단위 시험 | 시험 통과, `code-reviewer`의 `CRITICAL` 없음 |
+| 통합 | `if-integrator` | 통합 코드와 시험 | G3: `INTERFACE_ERROR`·`PARTIAL` 없음. 통합 시험, `code-reviewer` |
+| 연결 검증 | `uf-chain-validator` | 3-Gate 보고 | 세 Gate 결과를 따로 보고 |
+| 실험 | `exp-runner` | `evidence_pack/runs.yaml`, `results/` | 결과로 무엇을 정하는 실험은 실행 전에 **사전 등록 사용자 승인** |
+| 평가 | `eval-runner` | `reports/eval/`, `evidence_pack/metrics.yaml` | 승인된 목표값과 대조 |
+| 증거·CI | `ci-evidence-automation` | `evidence_pack/` | G4: 지표 형식과 출처 확인 |
 
+- 결과를 재는 요구사항이 없으면 평가 계획·실험·평가를, CI나 증거 묶음이 필요 없으면 증거·CI를 뺀다. 뺀 단계와 이유를 `rd/HANDOFF.md`에 적는다.
+- 사용자 승인은 그 단계를 마감하는 질문에 함께 담는다. 이미 승인한 내용은 바뀐 부분만 다시 묻는다.
+- 되돌아가는 길:
+  - 리뷰 지적: 직접 구현한 코드는 `uf-implementor`나 `if-integrator`로 고친다. 외부 코딩 에이전트에 맡긴 코드는 `cursor-task-formatter`로 수정 프롬프트를 만든다. 고친 뒤 그 부분을 다시 리뷰한다.
+  - G2 실패는 `uf-designer`, 경계가 문제면 `if-designer`로 간다.
+  - G3 실패나 목표 미달은 `uf-if-debug-mapper`로 원인을 찾고 `uf-implementor`로 고친다. 결과를 본 뒤 목표값을 바꾸지 않는다. 바꿔야 하면 사용자 승인을 받는다.
 - 현재 단계는 산출물과 검사 결과로 정한다. `rd/HANDOFF.md`에 마지막으로 마감한 단계와 다음 단계를 적는다.
 - 단계 하나가 마감 단위 하나다. 단계마다 SKILL.md의 마감 순서를 밟는다. 커밋은 `commit: auto`이거나 승인받았을 때만 한다.
 - 감사와 검사에서 나온 지적은 그 단계에서 고치고 다시 확인한 뒤 넘어간다. 앞 단계의 정본을 바꿔야 하면 영향받는 뒤 단계를 함께 알린다.

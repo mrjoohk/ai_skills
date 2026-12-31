@@ -1,6 +1,6 @@
 ---
 name: context-engineering
-description: 기존 저장소 환경과 규칙을 확인해 요청한 에이전트 설정 파일의 프로젝트 맥락·태스크 분담·재개 지침을 생성하거나 갱신한다. CLAUDE.md·AGENTS.md·GEMINI.md 등 설정 정리와 프로젝트 컨텍스트 동기화, "PROJECT_RULES 줄여줘"처럼 커진 규칙 파일을 유효한 규칙과 이력으로 나눌 때 사용한다.
+description: CLAUDE.md·AGENTS.md·GEMINI.md 등 에이전트 설정 파일을 만들거나 정리한다. "PROJECT_RULES 줄여줘", "규칙 파일 정리", 프로젝트 맥락 동기화 요청에 사용한다. 기존 환경과 규칙을 확인해 맥락·태스크 분담·재개 지침을 병합하고, 커진 규칙 파일을 유효한 규칙과 이력으로 나눈다.
 ---
 
 # 프로젝트 맥락과 에이전트 설정

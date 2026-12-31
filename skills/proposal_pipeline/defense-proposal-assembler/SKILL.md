@@ -1,12 +1,6 @@
 ---
 name: defense-proposal-assembler
-description: >
-  방산 제안서 파이프라인의 마지막 단계. 장별 산출물(1~5장 pptx, figures, WBS/TBS)을
-  최종 통합 제안서 1건으로 병합하고, 병합 전 장 간 수치 일관성(KPI·TRL·예산·일정)을
-  교차 검사하여 불일치 리포트를 생성한다. MANDATORY TRIGGERS: "제안서 합쳐줘",
-  "최종 제안서 만들어줘", "제안서 통합", "장별 슬라이드 병합", "제안서 마무리",
-  "assemble proposal", "최종본 만들어줘", "제안서 패키징". 섹션 스킬들이 각 장을
-  생성한 뒤 최종본이 언급되면 반드시 이 스킬을 사용할 것.
+description: 방산 제안서의 장별 산출물을 최종본 하나로 합친다. "제안서 합쳐줘", "최종본 만들어줘", "제안서 통합", "장별 슬라이드 병합", "제안서 마무리", "제안서 패키징", "assemble proposal" 요청에 사용한다. 1~5장 pptx, 그림, WBS/TBS를 병합하기 전에 장 사이의 KPI·TRL·예산·일정 수치를 대조해 불일치를 보고한다.
 ---
 
 # Defense Proposal Assembler — 최종 병합 + 수치 일관성 게이트

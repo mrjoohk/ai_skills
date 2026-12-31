@@ -1,6 +1,6 @@
 ---
 name: uf-chain-validator
-description: "Validates UF-chain integrity, I/O contracts, verification ownership completeness, and evidence linkage. Uses three separate gates: implementation/runtime, document-to-test-plan alignment, and evidence-pack completeness."
+description: UF 체인의 연결과 증거를 세 Gate로 검증한다. "UF 체인 검증", "3-Gate 검증", "커버리지 확인", "validate UF chain" 요청이나 UF 설계 직후, 병합 전에 사용한다. 구현·실행, 문서와 시험 계획의 일치, 증거 묶음의 완결을 따로 판정한다. 코드 품질 리뷰는 code-reviewer가 한다.
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.
@@ -18,9 +18,8 @@ not whether every UF has a standalone test.
 - When coverage or evidence gates fail in CI
 - After `uf-designer` completes, to confirm ownership is declared before implementation
 
-> **경계**: Claude가 구현한 코드(uf-implementor 경로)의 체인·증적 검증은 이 스킬,
-> 외부 코딩 에이전트가 구현한 코드의 계약·품질 리뷰는 `code-reviewer`(req_impl 파이프라인) 소관.
-> 두 파이프라인이 섞인 프로젝트에서는 둘 다 실행할 수 있다 (관점이 다름: 3-Gate vs 3-렌즈).
+> **경계**: 이 스킬은 UF 체인의 연결, 검증 소유권, 증거를 본다. 코드의 계약·논리·품질 리뷰는 누가 구현했든
+> `code-reviewer`가 한다. 관점이 다르므로(3-Gate, 3-렌즈) 한쪽 통과가 다른 쪽을 대신하지 않는다.
 
 ## Inputs
 - The single canonical UF definition file (`rd/uf.md`, or the existing project-root/user-selected location). Design artifacts live under `rd/` by the new-project convention; never move an existing canonical source to match it.
@@ -148,7 +147,7 @@ syntax, manifest, conflict protection and legacy-view migration.
 
 ## Output
 
-A validation report in Markdown with the following structure:
+A validation report in Markdown (`reports/validation/uf_chain_<timestamp>.md` in a new layout) with the following structure:
 
 ```
 # UF Chain Validation Report

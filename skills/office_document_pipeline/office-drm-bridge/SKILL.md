@@ -1,6 +1,6 @@
 ---
 name: office-drm-bridge
-description: Windows의 Office·한글 COM을 다른 세션에서 호출하는 파일 요청 브리지. doc-writer 스킬(backend·runtime)만으로 판독·필드 채우기·치환·새 문서 쓰기(write)·문서 끼워 넣기·그림 작업을 수행하고, sdd-uml 스킬이 설치돼 있으면 SDD 4·5장 그림·검사·명세(sdd), icd-writer 스킬도 있으면 ICD 그림·검사(icd)도 Windows에서 실행한다. 평문은 평문으로 처리할 수 있고 보호 원본은 보호를 유지한다. 한/글·Office 문서 작업의 기본 경로다 — Windows 세션에서도 사용한다.
+description: 한/글·Office 문서 작업의 기본 경로로, Windows의 앱 COM을 파일 요청으로 부른다. 판독, 필드 채우기, 치환, 새 문서 쓰기, 문서 끼워 넣기, 그림 작업에 사용한다. Windows 세션에서도 쓴다. sdd-uml·icd-writer가 설치돼 있으면 SDD·ICD 그림과 검사도 실행한다. 평문은 평문으로 처리할 수 있고 보호 원본은 보호를 유지한다.
 ---
 
 # Office·한글 Windows 브리지

@@ -1,6 +1,6 @@
 # 엔지니어링 설계·구현·평가
 
-context-engineering → req-elicitor → if-designer → uf-designer → uf-chain-validator(설계 게이트) → uf-implementor → code-reviewer → if-integrator → exp-runner → eval-runner → ci-evidence-automation → project-summarizer. eval-planner는 실험 전에 실행한다. theory-decomposer는 이론에서 시작하는 경우의 진입점이다.
+문제 정의에서 설계, 구현, 실험, 평가까지 이어지는 스킬이다. 단계의 순서, 관문, 사용자 승인은 [work-cycle의 단계표](../general/work-cycle/references/steps.md) 한 곳에서 정한다. theory-decomposer는 이론에서 시작하는 경우의 진입점이고, context-engineering과 project-summarizer는 시작과 끝에 필요할 때 쓴다.
 
 이 폴더의 스킬만 이곳에 보관한다. 다른 파이프라인과 공유하는 스킬은 복제하지 않고 참조한다.
 
@@ -26,5 +26,6 @@ context-engineering → req-elicitor → if-designer → uf-designer → uf-chai
 
 - [code-reviewer](../coding_agent_pipeline/code-reviewer/SKILL.md)
 - [project-summarizer](../general/project-summarizer/SKILL.md)
+- [work-cycle](../general/work-cycle/SKILL.md)
 
 [전체 스킬 목록](../../docs/skill-catalog.md) · [파이프라인 설치 정의](../pipelines.json)

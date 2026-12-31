@@ -1,6 +1,6 @@
 ---
 name: uf-implementor
-description: "Implements Unit Functions (UFs) as production-ready code from UF Block definitions. Generates implementation stubs, docstrings, unit tests, and verifies against I/O contracts and acceptance criteria. Trigger when the user says 'implement UF', 'write code for unit function', 'generate UF implementation', or 'code up the UF blocks'."
+description: UF 명세를 시험과 함께 코드로 구현한다. "UF 구현해줘", "UF 코드 작성해줘", "implement UF", "code up the UF blocks" 요청에 사용한다. UF Block의 합격 기준으로 시험을 먼저 쓰고, 입출력 계약을 지키는 구현과 docstring을 만들어 확인한다. uf_if_coverage_review.md의 G2 통과가 필요하다.
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.

@@ -1,14 +1,6 @@
 ---
 name: uf-designer
-description: >
-  Executes core-engineering Stage 7: reads if_decomposition.md (UF candidate tree
-  from if-designer) and produces uf.md — fully specified UF Blocks with I/O contracts,
-  algorithm summaries, edge cases, and verification plans. This is the final design
-  artifact before implementation begins. Trigger when the user says "UF 설계해줘",
-  "UF 블록 만들어줘", "uf.md 작성", "유닛 함수 정의해줘", "UF spec 써줘", or after
-  if-designer has produced if_decomposition.md and the user wants to define UF Blocks
-  before running uf-implementor or uf-chain-validator. Also trigger when the user has
-  a decomposition tree and wants to formalize each leaf node into an implementable spec.
+description: IF를 구현할 수 있는 UF 명세로 설계한다(Stage 7). "UF 설계해줘", "UF 블록 만들어줘", "유닛 함수 정의해줘", "uf.md 작성", "UF spec 써줘" 요청이나 if_decomposition.md가 승인된 다음에 사용한다. 입출력 계약, 알고리즘 요약, 예외 상황, 검증 계획을 적은 uf.md와 커버리지 검토를 쓴다.
 ---
 
 Path examples below use the new-project convention. Honor user-specified and existing canonical locations first; search those before treating a shorthand input as missing. Do not move existing documents to satisfy these examples.

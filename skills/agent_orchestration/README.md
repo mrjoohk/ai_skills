@@ -7,6 +7,6 @@
 | agent-orchestration | [설계](agent-orchestration/SKILL.md) |
 | agent-executor | [실행·통합](agent-executor/SKILL.md) |
 
-전체 설계 파이프라인에만 [engineering manifest](agent-orchestration/references/engineering-manifest.md)를 사용한다. 메인은 공유 정본과 최종 검증을 책임진다.
+전체 설계 파이프라인에만 [engineering manifest](agent-orchestration/references/engineering-manifest.md)를 사용한다. 단계의 순서·관문·승인은 [work-cycle의 단계표](../general/work-cycle/references/steps.md)가 정본이다. 메인은 공유 정본과 최종 검증을 책임진다.
 
 [context-engineering](../engineering_pipeline/context-engineering/SKILL.md) · [project-summarizer](../general/project-summarizer/SKILL.md) · [설치 정의](../pipelines.json)

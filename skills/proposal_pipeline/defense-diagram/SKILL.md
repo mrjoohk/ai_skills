@@ -1,11 +1,6 @@
 ---
 name: defense-diagram
-description: >
-  방산 연구 제안서용 개념도·블록다이어그램·시스템 구성도·연구개발 개념도를 일관된 디자인으로 생성한다.
-  MANDATORY TRIGGERS: "개념도 그려줘", "블락다이어그램", "시스템 구성도", "R&D 개념도", "다이어그램 만들어줘",
-  "그림 만들어줘", "diagram", "block diagram", "concept figure", "연구개발 개념도", "기술 구조도",
-  제안서 그림이 언급될 때마다 이 스킬을 사용할 것.
-  사용자 서식이 없으면 번들 design-system.md를 재사용 기본 프리셋으로 적용한다.
+description: 방산 제안서용 개념도·구성도를 그린다. "개념도 그려줘", "블락다이어그램", "시스템 구성도", "기술 구조도", "R&D 개념도", "연구개발 개념도", "block diagram", "concept figure" 등 제안서 그림 요청에 사용한다. 일관된 디자인으로 만들며, 사용자 서식이 없으면 번들 design-system.md를 기본으로 쓴다.
 ---
 
 # Defense Diagram Skill

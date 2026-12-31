@@ -1,6 +1,6 @@
 ---
 name: eval-runner
-description: "Generates metric calculation functions and formatted comparison reports from an evaluation plan or metric list with experimental result data. Trigger when the user has experiment outputs and wants to compute metrics, compare runs, or produce a readable evaluation report — even without mentioning 'eval-runner' explicitly. Also trigger when the user says things like 'calculate metrics', 'compare these results', 'show me how the model did', or 'make a results table'."
+description: 실험 결과로 지표를 계산하고 비교 보고서를 만든다. "지표 계산해줘", "결과 비교해줘", "결과 표 만들어줘", "compare these results", "calculate metrics" 요청에 사용한다. 평가 계획이나 지표 목록과 이미 나온 실험 결과가 있을 때 쓴다. 실험 실행은 exp-runner가 한다.
 ---
 
 # Eval Runner

@@ -1,5 +1,7 @@
 # Engineering pipeline manifest
 
+Stage order, gates (G1–G4), user approvals and the way back after a failure are defined once, in the `work-cycle` skill's `references/steps.md` ("설계·구현 단계"). This manifest defines only how a stage is delegated: inputs, outputs, write scope and fan-out. Where the two differ, `steps.md` wins.
+
 This detailed manifest applies only when the full engineering pipeline is selected. Reuse completed artifacts and already resolved user decisions. The main agent keeps task-specific ownership, runtime capacity and final acceptance responsibility.
 
 Role fanout limits are ceilings, not staffing targets. Effective concurrency is bounded by total runtime capacity including the main agent. Same-file outputs use a single owner; workers return distinct fragments. Required human input is satisfied by existing explicit answers; ask only for still-material missing decisions.
@@ -12,8 +14,8 @@ Recoverable failures are triaged within scope. Pause dependent work on a failed 
 > **Owner:** `agent-orchestration` skill (main agent가 이 파일을 로드)
 > **Purpose:** 설계/구현 파이프라인의 모든 스킬을 Architect / Builder / Verifier 세 역할로 묶고,
 > 각 서브에이전트의 입력·출력·권한·팬아웃·트리거 조건을 선언적으로 정의한다.
-> 서브에이전트 호출 방식: main agent가 이 파일을 읽고, `current_stage` → `downstream.next` 규칙에 따라
-> 해당 스킬을 서브에이전트로 위임(또는 human-in-loop 구간은 직접 실행).
+> 서브에이전트 호출 방식: main agent가 `steps.md`에서 다음 단계를 고르고, 이 파일의 해당 항목으로
+> 스킬을 서브에이전트에 위임한다(human-in-loop 구간은 직접 실행). `downstream`은 산출물이 어디로 이어지는지의 참고다.
 
 ---
 
@@ -54,7 +56,7 @@ roles:
 
   - id: verifier
     description: "산출물 검증·리뷰·측정. 독립 컨텍스트로 실행"
-    write_scope: ["reports/**", "evidence_pack/**", ".pipeline/validations/**", "scripts/eval/**"]
+    write_scope: ["reports/**", "review_docs/**", "evidence_pack/**", "results/**", ".pipeline/validations/**", "scripts/eval/**"]
     can_fanout: true
     human_in_loop_allowed: false
 ```
@@ -88,7 +90,7 @@ outputs:
 
 human_in_loop:
   required: true      # Phase B는 메인이 판단하며, 사용자에게 묻는 단계는 조건부
-  phases: ["Phase B — Clarification"]
+  phases: ["Phase B — Clarification", "마감 — 요구사항과 합격 기준 승인"]
   protocol: |
     1. 메인이 Phase A 결과와 요청·대화·프로젝트에 이미 있는 답을 확인한다.
     2. req-elicitor Phase B에 따라 범위·수락 기준·권한·후속 작업에 영향을 주는 미확정 사항만 묻는다. 해당 사항이 없으면 Phase C–E로 진행한다.
@@ -134,7 +136,8 @@ outputs:
       kind: design
 
 human_in_loop:
-  required: false
+  required: true
+  phases: ["마감 — IF 경계 승인"]
 
 fanout: none
 
@@ -168,6 +171,8 @@ outputs:
   files:
     - path: uf.md
       kind: design
+    - path: uf_if_coverage_review.md   # Gate G2
+      kind: report
 
 human_in_loop:
   required: false
@@ -198,6 +203,8 @@ inputs:
       producer: uf-designer
     - path: if_list.md
       producer: if-designer
+    - path: uf_if_coverage_review.md
+      producer: uf-designer
   optional:
     - path: src/uf/
       producer: uf-implementor        # 구현 이후 재실행 시 쓰임
@@ -206,7 +213,7 @@ inputs:
 
 outputs:
   files:
-    - path: uf_if_coverage_review.md
+    - path: reports/validation/uf_chain_<timestamp>.md
       kind: report
 
 human_in_loop:
@@ -263,8 +270,8 @@ validator:
 downstream:
   - next: builder/uf-implementor      # 병렬 브랜치
     when: "status == COMPLETE"
-  - next: verifier/eval-runner        # 구현 이후
-    when: "builder.uf-implementor.status == COMPLETE"
+  - next: verifier/exp-runner         # 통합 이후 (Gate G3)
+    when: "builder.if-integrator.status == COMPLETE"
 ```
 
 ---
@@ -280,9 +287,9 @@ inputs:
   required:
     - path: uf.md
       producer: uf-designer
+    - path: uf_if_coverage_review.md   # Gate G2
+      producer: uf-designer
   optional:
-    - path: uf_if_coverage_review.md
-      producer: uf-chain-validator
     - path: requirements.md
 
 outputs:
@@ -354,10 +361,14 @@ fanout:
   max_parallel: 4
 
 downstream:
-  - next: verifier/eval-runner
-    when: "status == COMPLETE && evaluation_plan.md exists"
   - next: verifier/code-reviewer
     when: "status == COMPLETE"
+  - next: verifier/uf-chain-validator
+    when: "verifier/code-reviewer.status == COMPLETE && no_critical"
+  - next: verifier/exp-runner
+    when: "Gate G3 passed && evaluation_plan.md exists"
+  - next: verifier/uf-if-debug-mapper
+    when: "report has INTERFACE_ERROR or PARTIAL"
 ```
 
 ---
@@ -380,7 +391,7 @@ inputs:
 
 outputs:
   files:
-    - path: reports/review/<timestamp>_review.md
+    - path: reports/review/review_report.md    # cursor-task-formatter Mode B가 읽는 고정 이름
       kind: report
 
 human_in_loop:
@@ -394,10 +405,48 @@ fanout:
     오케스트레이터가 마지막에 severity 순서로 병합.
 
 downstream:
+  - next: builder/uf-implementor           # 통합 코드의 지적이면 builder/if-integrator
+    when: "findings.length > 0 && implemented in this pipeline"
   - next: builder/cursor-task-formatter
-    when: "findings.length > 0"
+    when: "findings.length > 0 && implemented by an external coding agent"
   - next: architect/eval-planner
     when: "findings.length == 0 && evaluation_plan.md not exists"
+```
+
+---
+
+### verifier/exp-runner
+
+```yaml
+skill: exp-runner
+role: verifier
+stage: "8-exp"
+
+inputs:
+  required:
+    - path: evaluation_plan.md
+      producer: eval-planner
+    - path: reports/impl/if_integration_report_*.md   # Gate G3
+      producer: if-integrator
+
+outputs:
+  files:
+    - path: evidence_pack/runs.yaml
+      kind: report
+    - path: evidence_pack/env.yaml
+      kind: report
+    - path: results/<exp_id>/
+      kind: data
+
+human_in_loop:
+  required: true
+  phases: ["사전 등록 — 결과로 무엇을 정하는 실험일 때"]
+
+fanout: none        # GPU와 긴 CPU 실행은 resource-lease 예약을 거친다
+
+downstream:
+  - next: verifier/eval-runner
+    when: "status == COMPLETE"
 ```
 
 ---
@@ -413,10 +462,12 @@ inputs:
   required:
     - path: evaluation_plan.md
       producer: eval-planner
-    - path: src/
-      producer: uf-implementor | if-integrator
+    - path: evidence_pack/runs.yaml
+      producer: exp-runner
+    - path: results/
+      producer: exp-runner
   optional:
-    - experiment_data: paths or inline
+    - experiment_data: paths or inline     # 계획 없는 실행은 UNPLANNED로 표시한다
 
 outputs:
   files:
@@ -439,6 +490,8 @@ gate: true
 downstream:
   - next: verifier/ci-evidence-automation
     when: "status == COMPLETE"
+  - next: verifier/uf-if-debug-mapper
+    when: "approved target not met"
   - next: project-summarizer
     when: "all upstream COMPLETE"
 ```
@@ -626,6 +679,31 @@ downstream: []
 
 ---
 
+### verifier/fresh-eyes-auditor
+
+```yaml
+skill: fresh-eyes-auditor
+role: verifier
+stage: "audit"
+hook_after: [architect/req-elicitor, architect/uf-designer]
+
+inputs:
+  required:
+    - path: rd/**        # 감사할 단계의 산출물만. 세션의 해석은 넘기지 않는다
+
+outputs:
+  files:
+    - path: review_docs/<timestamp>_fresh_eyes_audit.md
+      kind: report
+
+human_in_loop:
+  required: false
+
+fanout: none        # 자문 결과이며, 채택과 수정 배정은 메인이 한다
+```
+
+---
+
 ## Optional Domain Auditors (조건부 훅)
 
 도메인별로 파이프라인 각 단계 산출물에 오버레이되는 verifier들.
@@ -660,49 +738,21 @@ domain_auditors:
 
 ---
 
-## Pipeline State Machine (요약)
-
-```
-START
-  → architect/req-elicitor          (Phase B: 사용자 확인이 필요한 경우 질문)
-  → architect/if-designer
-  → architect/uf-designer
-  → verifier/uf-chain-validator     (gate)
-        FAIL: loop back to uf-designer or if-designer
-        PASS:
-        ├─▶ builder/uf-implementor           (fanout per-if)
-        │      → verifier/code-reviewer      (fanout per-file)
-        │      → builder/if-integrator        (fanout per-if)
-        │
-        └─▶ architect/eval-planner            (human-in-loop: Step 3, 병렬 가능)
-               → verifier/eval-runner         (gate, 구현 완료 후)
-               → verifier/ci-evidence-automation
-               → project-summarizer
-
-  (배경 브랜치, 설계 완료 시점에 언제든)
-  → builder/repo-doc-writer          (fanout per-uf)
-  → builder/cursor-task-formatter    (Mode A / Mode B)
-
-  (이벤트 트리거)
-  → verifier/uf-if-debug-mapper      (CI fail 또는 user request 시)
-  → verifier/domain_auditors[*]      (project_type 매칭 시)
-```
-
----
-
 ## Skill-to-File Mapping Reference
 
 | 스킬 | 역할 | 읽는 파일 | 쓰는 파일 |
 |---|---|---|---|
 | req-elicitor | architect | (user) | problem_statement.md, clarification_log.md, assumptions_and_constraints.md, requirements.md |
 | if-designer | architect | requirements.md | if_list.md, if_decomposition.md |
-| uf-designer | architect | if_decomposition.md, (if_list.md) | uf.md |
-| uf-chain-validator | verifier | uf.md, if_list.md, src/, tests/ | uf_if_coverage_review.md |
+| uf-designer | architect | if_decomposition.md, (if_list.md) | uf.md, uf_if_coverage_review.md |
+| uf-chain-validator | verifier | uf.md, if_list.md, uf_if_coverage_review.md, src/, tests/ | reports/validation/uf_chain_*.md |
+| fresh-eyes-auditor | verifier | 감사할 단계의 rd/ 산출물 | review_docs/*_fresh_eyes_audit.md |
 | eval-planner | architect | uf.md, (requirements.md) | evaluation_plan.md |
-| uf-implementor | builder | uf.md, (coverage review) | src/uf/**, tests/unit/**, reports/impl/uf_impl_report_*.md |
+| uf-implementor | builder | uf.md, uf_if_coverage_review.md | src/uf/**, tests/unit/**, reports/impl/uf_impl_report_*.md |
 | if-integrator | builder | if_list.md, if_decomposition.md, src/uf/ | src/if/**, tests/integration/**, reports/impl/if_integration_report_*.md |
-| code-reviewer | verifier | src/**, uf.md | reports/review/*.md |
-| eval-runner | verifier | evaluation_plan.md, src/, exp data | scripts/eval/**, reports/eval/**, evidence_pack/metrics.yaml |
+| code-reviewer | verifier | src/**, uf.md | reports/review/review_report.md |
+| exp-runner | verifier | evaluation_plan.md, if_integration_report_*.md, 실행 진입점 | evidence_pack/runs.yaml, evidence_pack/env.yaml, results/** |
+| eval-runner | verifier | evaluation_plan.md, evidence_pack/runs.yaml, results/ | scripts/eval/**, reports/eval/**, evidence_pack/metrics.yaml |
 | repo-doc-writer | builder | requirements.md, if_list.md, if_decomposition.md, uf.md | docs/ai/overview.md, docs/ai/architecture.md, docs/ai/tasks/*.md |
 | cursor-task-formatter | builder | uf.md or reports/review/*.md | prompts/cursor/*.md |
 | uf-if-debug-mapper | verifier | uf.md, if_list.md, src/ | docs/uf_if_debug_map.md |
