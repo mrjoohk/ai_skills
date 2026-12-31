@@ -27,7 +27,7 @@
 | `uf-chain-validator` | 검증 | UF 체인 무결성 + I/O 계약 검증 |
 | `uf-if-debug-mapper` | 디버깅 | UF/IF 이슈 → 코드 위치 매핑 + 디버깅 플랜 |
 | `eval-planner` | 8 | 평가 지표 · 임계값 · 벤치마크 계획 설계 |
-| `exp-runner` | 8 | 평가 계획 실행: 시드·환경 고정, 실험 실행, provenance 기록 |
+| `exp-runner` | 8 | 평가 계획 실행: 사전 등록(결과로 결정하는 실행), 시드·환경 고정, 실험 실행, provenance 기록 |
 | `eval-runner` | 8 | 실험 결과 지표 계산 + 비교 보고서 생성 |
 | `ci-evidence-automation` | CI | CI 게이트 · 증거 팩 · 회귀 감지 자동화 |
 | `project-summarizer` | 완료 | 프로젝트 진행 전 과정 요약 문서 생성/갱신 |

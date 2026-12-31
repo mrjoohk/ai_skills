@@ -17,7 +17,12 @@ the policy in ``resource_lease.toml`` at the workspace root (see ``find_config``
   a model in VRAM for minutes after the last request.  A GPU lease taken with ``ollama`` (``run --gpu --ollama``)
   therefore covers the Ollama runner in ``status`` and unloads every loaded model before the lease ends.
 
-Command line: ``resource_lease.py status | run -- <command> | acquire | release`` (see ``main``).
+* ``run --watch <path>`` names what the job writes.  ``status`` then shows how long nothing new was written and flags
+  a job that looks stalled.  It only reports: nothing here ever stops a job.
+* The log beside the lease file keeps how each job ended and its ``--resume`` command, so ``history --failed`` lists
+  the jobs to look at after a crash or a reboot.
+
+Command line: ``resource_lease.py status | run -- <command> | acquire | release | history`` (see ``main``).
 """
 from __future__ import annotations
 
@@ -42,8 +47,13 @@ GPU_SLOTS = 1                       # policy: the GPU is leased to one holder at
 ENV_FILE, ENV_ID, ENV_CPU, ENV_GPU = "RESOURCE_LEASE_FILE", "RESOURCE_LEASE_ID", "RESOURCE_LEASE_CPU", "RESOURCE_LEASE_GPU"
 ENV_CONFIG = "RESOURCE_LEASE_CONFIG"
 BUSY_EXIT = 75                      # exit code: not granted (``--no-wait``) or the wait timed out
+PRECHECK_EXIT = 76                  # exit code: an input is missing or a disk is too full, so the job was not started
+STALL_S = 15 * 60.0                 # with --watch: no new output for this long looks stalled
 LOG_MAX_BYTES = 2_000_000
 OLLAMA_UNLOAD_S = 60.0              # how long to wait for Ollama to empty the VRAM before a lease ends
+
+
+END_EVENTS = ("released", "ended", "expired")       # log events that end a held lease
 
 
 class LeaseError(RuntimeError):
@@ -261,6 +271,7 @@ class Request:
     expect_s: Optional[float] = None
     command: Optional[str] = None
     ollama: Optional[str] = None        # Ollama server URL whose runner this GPU lease covers
+    extra: Optional[dict] = None        # job facts for status and history: kind, watch, stall_s, resume
 
 
 def _lock(fd: int, timeout_s: float, name: Path) -> None:
@@ -370,9 +381,13 @@ class LeaseBook:
                 os.replace(self.log_path, self.log_path.with_suffix(".old"))
             with open(self.log_path, "a", encoding="utf-8") as fh:
                 for event, lease in log:
-                    fh.write(json.dumps({"t": datetime.now().astimezone().isoformat(timespec="seconds"), "event": event,
-                                         "id": lease["id"], "name": lease["name"], "gpu": lease["gpu"], "cpu": lease["cpu"],
-                                         "pids": [h["pid"] for h in lease["holders"]]}, ensure_ascii=False) + "\n")
+                    row = {"t": datetime.now().astimezone().isoformat(timespec="seconds"), "event": event,
+                           "id": lease["id"], "name": lease["name"], "gpu": lease["gpu"], "cpu": lease["cpu"],
+                           "pids": [h["pid"] for h in lease["holders"]]}
+                    if event in END_EVENTS:     # what ``history`` needs once the lease is gone
+                        row.update({k: lease[k] for k in ("kind", "started_at", "exit", "cwd", "command", "resume")
+                                    if lease.get(k) is not None})
+                    fh.write(json.dumps(row, ensure_ascii=False) + "\n")
         except OSError:
             pass                                # the log is for people; the lease file is what counts
 
@@ -392,7 +407,7 @@ class LeaseBook:
 
     # -- policy ----------------------------------------------------------------------------------------------------
     def _request(self, name: str, cpu: int, gpu: bool, expect_s: Optional[float], pids: Optional[Sequence[int]],
-                 command: Optional[str], ollama: Optional[str] = None) -> Request:
+                 command: Optional[str], ollama: Optional[str] = None, extra: Optional[dict] = None) -> Request:
         name = str(name or "").strip()
         if not 1 <= len(name) <= 80:
             raise ValueError("이름은 1~80자")
@@ -407,7 +422,7 @@ class LeaseBook:
             raise ValueError("보유 프로세스(pid)가 없는 예약에는 예상 시간이 있어야 함(그때 풀림)")
         if ollama and not gpu:
             raise ValueError("Ollama 예약은 GPU 예약이어야 함(--gpu)")
-        return Request(name, cpu, bool(gpu), pids, expect_s, command, ollama or None)
+        return Request(name, cpu, bool(gpu), pids, expect_s, command, ollama or None, extra)
 
     def _blockers(self, leases: List[dict], req: Request, me: Optional[str]) -> List[str]:
         """Why ``req`` cannot start now; empty if it can.  Requests that waited longer reserve what they asked for."""
@@ -441,7 +456,7 @@ class LeaseBook:
         now = time.time()
         return {"id": lid, "name": req.name, "state": state, "gpu": req.gpu, "cpu": req.cpu,
                 "holders": [holder(os.getpid())], "queued_at": now, "started_at": None, "expect_s": req.expect_s,
-                "expires": None, "command": req.command, "cwd": os.getcwd(), "ollama": req.ollama}
+                "expires": None, "command": req.command, "cwd": os.getcwd(), "ollama": req.ollama, **(req.extra or {})}
 
     @staticmethod
     def _grant(rec: dict, req: Request) -> None:
@@ -453,14 +468,16 @@ class LeaseBook:
     def acquire(self, name: str, cpu: int = 1, gpu: bool = False, *, expect_s: Optional[float] = None,
                 pids: Optional[Sequence[int]] = None, wait: bool = True, timeout_s: Optional[float] = None,
                 poll_s: Optional[float] = None, command: Optional[str] = None,
-                on_wait: Optional[Callable[[List[str]], None]] = None, ollama: Optional[str] = None) -> dict:
+                on_wait: Optional[Callable[[List[str]], None]] = None, ollama: Optional[str] = None,
+                extra: Optional[dict] = None) -> dict:
         """Take a lease, waiting in the queue unless ``wait`` is false.
 
         ``pids`` are the processes that keep the lease (default: this one).  An empty list makes a lease that ends
         ``expect_s`` seconds after it starts.  ``ollama`` (a server URL, GPU leases only) marks the lease as covering
-        that Ollama server's runner.  Raises ``LeaseBusy`` (no wait) or ``LeaseTimeout``.
+        that Ollama server's runner.  ``extra`` is stored with the lease (``watch``, ``stall_s``, ``resume``, ``kind``).
+        Raises ``LeaseBusy`` (no wait) or ``LeaseTimeout``.
         """
-        req = self._request(name, cpu, gpu, expect_s, pids, command, ollama)
+        req = self._request(name, cpu, gpu, expect_s, pids, command, ollama, extra)
         poll = self.policy.poll_s if poll_s is None else poll_s
         end = None if timeout_s is None else time.monotonic() + timeout_s
         me: Optional[str] = None                    # id of our waiting entry
@@ -494,16 +511,37 @@ class LeaseBook:
             if me is not None:
                 self._remove(me, "stopped waiting")
 
-    def _remove(self, lease_id: str, event: str) -> bool:
+    def _remove(self, lease_id: str, event: str, exit_code: Optional[int] = None) -> bool:
         with self._locked() as (data, log):
             gone = [x for x in data["leases"] if x["id"] == lease_id]
+            if exit_code is not None:
+                gone = [{**x, "exit": exit_code} for x in gone]
             data["leases"] = [x for x in data["leases"] if x["id"] != lease_id]
             log += [(event, x) for x in gone]
         return bool(gone)
 
-    def release(self, lease_id: str) -> bool:
-        """End a lease (or a waiting request).  False if it is not there (already ended)."""
-        return self._remove(lease_id, "released")
+    def release(self, lease_id: str, exit_code: Optional[int] = None) -> bool:
+        """End a lease (or a waiting request).  False if it is not there (already ended).
+
+        ``exit_code`` is how the job ended, for ``history``."""
+        return self._remove(lease_id, "released", exit_code)
+
+    def history(self) -> List[dict]:
+        """Leases that ended, oldest first, from the log (and the previous log file when it was rotated)."""
+        rows = []
+        for path in (self.log_path.with_suffix(".old"), self.log_path):
+            try:
+                lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            for line in lines:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue                    # a line cut off by a crash
+                if isinstance(row, dict) and row.get("event") in END_EVENTS:
+                    rows.append(row)
+        return rows
 
     def attach(self, lease_id: str, pid: int, replace: bool = False) -> bool:
         """Add a process that keeps the lease alive; with ``replace`` it becomes the only one."""
@@ -700,6 +738,91 @@ def gpu_check(held: List[dict]) -> Optional[List[dict]]:
     return None if procs is None else gpu_outside_leases(held, procs, parent_pids())
 
 
+# -- jobs: checks before the start, signs of a stall, how they ended ---------------------------------------------------
+
+def size_bytes(text: str) -> int:
+    """Bytes from ``500MB``, ``20GB`` or ``1.5TB`` (powers of 1024)."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([mgt])b?", str(text).strip().lower())
+    if not m or not float(m.group(1)):
+        raise argparse.ArgumentTypeError(f"크기 형식이 아님: {text!r} (예: 500MB, 20GB)")
+    return int(float(m.group(1)) * 1024 ** {"m": 2, "g": 3, "t": 4}[m.group(2)])
+
+
+def free_space_need(text: str) -> Tuple[str, int]:
+    """``20GB`` (disk of the working folder) or ``D:/out=20GB`` (disk of that path)."""
+    path, sep, size = str(text).rpartition("=")
+    return (path if sep else ".", size_bytes(size))
+
+
+def precheck(needs: Sequence[str], free: Sequence[Tuple[str, int]]) -> List[str]:
+    """Why a job should not start: missing inputs and disks with too little room."""
+    out = [f"없는 입력: {p}" for p in needs if not Path(p).exists()]
+    for path, need in free:
+        where = Path(path).absolute()
+        while not where.exists() and where != where.parent:     # an output folder that is not made yet
+            where = where.parent
+        try:
+            left = shutil.disk_usage(where).free
+        except OSError as exc:
+            out.append(f"디스크 여유를 확인하지 못함: {path} ({exc})")
+            continue
+        if left < need:
+            out.append(f"디스크 여유 부족: {path}에 {left / 1024 ** 3:.1f} GB 남음, {need / 1024 ** 3:.1f} GB 필요")
+    return out
+
+
+def last_output(paths: Sequence[str]) -> Optional[float]:
+    """Newest modification time of the watched files; for a folder, of the entries directly in it."""
+    newest = None
+    for path in paths:
+        try:
+            times = [os.stat(path).st_mtime]
+            if os.path.isdir(path):
+                with os.scandir(path) as entries:
+                    times += [os.stat(e.path).st_mtime for e in entries]
+        except OSError:
+            continue
+        newest = max([t for t in (newest, *times) if t is not None])
+    return newest
+
+
+def add_activity(held: List[dict], now: float) -> None:
+    """For leases with ``watch``: ``idle_s`` (time without new output since the start) and ``stalled``."""
+    for x in held:
+        if x.get("watch"):
+            x["idle_s"] = max(0.0, now - max(x["started_at"], last_output(x["watch"]) or 0.0))
+            x["stalled"] = x["idle_s"] >= (x.get("stall_s") or STALL_S)
+
+
+def outcome(row: dict) -> Tuple[str, bool]:
+    """How a job ended, and whether someone should look at it."""
+    code = row.get("exit")
+    if code is not None:
+        return ("정상 종료", False) if code == 0 else (f"종료 코드 {code}", True)
+    if row["event"] == "ended" and row.get("kind") == "run":    # the wrapper died too: crash, kill, reboot
+        return "끊김(결과 모름)", True
+    return "예약 끝(결과 모름)", False
+
+
+def format_history(rows: List[dict]) -> str:
+    if not rows:
+        return "해당하는 작업 없음"
+    lines = []
+    for x in rows:
+        took = ""
+        if x.get("started_at"):
+            took = f"  {_hms(datetime.fromisoformat(x['t']).timestamp() - x['started_at'])}"
+        what = "+".join((["GPU"] if x.get("gpu") else []) + ([f"CPU {x['cpu']}"] if x.get("cpu") else []))
+        lines.append(f"{x['t'][5:16].replace('T', ' ')}  {x['name']}  [{x['id']}, {what}]{took}  {outcome(x)[0]}")
+        if outcome(x)[1]:
+            lines += [f"    폴더: {x['cwd']}"] if x.get("cwd") else []
+            if x.get("resume"):
+                lines.append(f"    이어서: {x['resume']}")
+            elif x.get("command"):
+                lines.append(f"    실행했던 명령(이어서 하는지는 확인 필요): {x['command']}")
+    return "\n".join(lines)
+
+
 # -- command line --------------------------------------------------------------------------------------------------
 
 def duration(text: str) -> float:
@@ -776,6 +899,9 @@ def format_status(snap: dict) -> str:
             pids = ",".join(str(h["pid"]) for h in x["holders"]) or "시간 예약"
             lines.append(row(x["id"], x["name"], "예" if x["gpu"] else "", str(x["cpu"]), " " + pids,
                              f"{datetime.fromtimestamp(x[since]):%m-%d %H:%M}", _hms(elapsed), _hms(x.get("expect_s"))) + over)
+            if x.get("idle_s") is not None:
+                mark = " → 멈춤 의심(끄지 말고 로그부터 확인)" if x.get("stalled") else ""
+                lines.append(f"    마지막 새 출력 {_hms(x['idle_s'])} 전 (기준 {_hms(x.get('stall_s') or STALL_S)}){mark}")
     if "gpu_outside" in snap:
         lines += [""] + _format_gpu_outside(snap["gpu_outside"], now)
     return "\n".join(lines)
@@ -831,6 +957,10 @@ def _run(book: LeaseBook, a: argparse.Namespace) -> int:
     exe = shutil.which(cmd[0])                      # CreateProcess does not find ".venv/Scripts/python.exe" by itself
     if exe:
         cmd[0] = os.path.abspath(exe)
+    problems = precheck(a.need, a.need_free)
+    if problems:
+        _say("시작하지 않음: " + "; ".join(problems))
+        return PRECHECK_EXIT
     parent = os.environ.get(ENV_ID)
     if parent and book.get(parent):
         _say(f"이미 예약 {parent} 안에서 실행 중이라 새로 예약하지 않음")
@@ -838,13 +968,21 @@ def _run(book: LeaseBook, a: argparse.Namespace) -> int:
     try:
         lease = book.acquire(a.name or _default_name(cmd), a.cpu, a.gpu, expect_s=a.expect, pids=[os.getpid()],
                              wait=not a.no_wait, timeout_s=a.timeout, command=subprocess.list2cmdline(cmd),
-                             on_wait=_wait_printer(), ollama=a.ollama)
+                             on_wait=_wait_printer(), ollama=a.ollama,
+                             extra={"kind": "run", "watch": [os.path.abspath(p) for p in a.watch],
+                                    "stall_s": a.stall, "resume": a.resume})
     except LeaseBusy as exc:
         _say(("기다리다 시간 초과: " if isinstance(exc, LeaseTimeout) else "예약하지 못함: ") + str(exc))
         return BUSY_EXIT
     except KeyboardInterrupt:
         return 130
+    code: Optional[int] = None
     try:
+        problems = precheck(a.need, a.need_free)    # the wait may have been long
+        if problems:
+            _say("시작하지 않음: " + "; ".join(problems))
+            code = PRECHECK_EXIT
+            return code
         _say(f"예약 {describe(lease)}")
         env = {**os.environ, ENV_FILE: str(book.path), ENV_ID: lease["id"], ENV_CPU: str(lease["cpu"]),
                ENV_GPU: "1" if lease["gpu"] else "0"}
@@ -852,20 +990,22 @@ def _run(book: LeaseBook, a: argparse.Namespace) -> int:
             proc = subprocess.Popen(cmd, env=env)
         except OSError as exc:
             _say(f"명령을 시작하지 못함: {exc}")
-            return 127
+            code = 127
+            return code
         try:
             book.attach(lease["id"], proc.pid)      # the lease outlives this wrapper while the command runs
         except (LeaseError, OSError) as exc:
             _say(f"명령 pid를 예약에 붙이지 못함: {exc}")
         while True:
             try:
-                return proc.wait()
+                code = proc.wait()
+                return code
             except KeyboardInterrupt:               # the command got the same Ctrl+C; its exit decides
                 _say("중단 신호를 받음. 명령이 끝나기를 기다림")
     finally:
         _unload_for(lease)
         try:
-            book.release(lease["id"])
+            book.release(lease["id"], code)
         except (LeaseError, OSError) as exc:       # the command's exit code matters more; the lease ends with us
             _say(f"예약 {lease['id']}을(를) 풀지 못함: {exc}")
 
@@ -898,6 +1038,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     run = sub.add_parser("run", help="예약 → 명령 실행 → 끝나면 해제. 종료 코드는 명령의 것")
     request(run, False)
+    run.add_argument("--watch", action="append", default=[], metavar="PATH",
+                     help="작업이 쓰는 로그 파일이나 출력 폴더 (여러 번 가능). status가 새 출력이 없는 시간을 보여 줌")
+    run.add_argument("--stall", type=duration, help="--watch에 이만큼 새 출력이 없으면 멈춤 의심 (기본 15m)")
+    run.add_argument("--resume", metavar="COMMAND", help="끊겼을 때 이어서 하는 명령. 기록만 하고 실행하지 않음")
+    run.add_argument("--need", action="append", default=[], metavar="PATH",
+                     help=f"있어야 하는 입력 (여러 번 가능). 없으면 시작하지 않음 (종료 코드 {PRECHECK_EXIT})")
+    run.add_argument("--need-free", action="append", default=[], type=free_space_need, metavar="[PATH=]SIZE",
+                     help=f"필요한 디스크 여유 (예: 20GB, D:/out=20GB). 모자라면 시작하지 않음 (종료 코드 {PRECHECK_EXIT})")
     run.add_argument("command", nargs=argparse.REMAINDER, help="-- 뒤에 실행할 명령")
     acq = sub.add_parser("acquire", help="예약만 함. 예약 ID를 출력")
     request(acq, True)
@@ -905,6 +1053,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                      help="이 프로세스가 살아 있는 동안 예약 유지 (여러 번 가능). 없으면 --expect 뒤에 풀림")
     rel = sub.add_parser("release", help="예약 해제")
     rel.add_argument("ids", nargs="+")
+    his = sub.add_parser("history", help="끝난 작업과 결과, 이어서 하는 명령")
+    his.add_argument("--failed", action="store_true", help="실패했거나 끊긴 작업만")
+    his.add_argument("--limit", type=int, default=10, help="최근 몇 개 (기본 10)")
+    his.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     try:
         settings = load_settings(a.config)
@@ -914,9 +1066,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if a.cmd == "status":
             snap = book.snapshot()
             snap["config"] = str(settings["config"]) if settings["config"] else None
+            add_activity(snap["held"], snap["now"])
             if not a.no_gpu_check:
                 snap["gpu_outside"] = gpu_check(snap["held"])
             print(json.dumps(snap, ensure_ascii=False, indent=1) if a.json else format_status(snap))
+            return 0
+        if a.cmd == "history":
+            book.snapshot()                         # writes jobs that died since the last look into the log first
+            rows = [x for x in book.history() if not a.failed or outcome(x)[1]][-max(1, a.limit):]
+            print(json.dumps(rows, ensure_ascii=False, indent=1) if a.json else format_history(rows))
             return 0
         if a.cmd == "release":
             for i in a.ids:

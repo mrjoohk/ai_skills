@@ -421,6 +421,18 @@
     ],
     "work-cycle": [
       "scripts/cycle_check.py"
+    ],
+    "resource-lease": [
+      "scripts/leases.py",
+      "scripts/resource_lease.py"
+    ],
+    "exp-runner": [
+      "scripts/prereg.py"
+    ],
+    "project-summarizer": [
+      "scripts/progress.py",
+      "references/handoff.md",
+      "references/template.md"
     ]
   },
   "project_template": {

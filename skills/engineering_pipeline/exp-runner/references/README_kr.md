@@ -33,6 +33,21 @@ rd/evaluation_plan.md 기준으로 baseline과 proposed를 시드 3개로 실행
 runs.yaml에 기록해줘. 진입점은 src/if/pipeline.py.
 ```
 
+## 사전 등록 (결과로 무언가를 결정하는 실행)
+
+후보를 채택·기각하거나, 봉인한 평가셋을 열거나, 다시 돌리기 비싼 실행은 규칙을 먼저 고정한다. 연습 실행과 탐색에는 쓰지 않는다.
+
+```
+python -B <exp-runner>/scripts/prereg.py init  reports/experiments/x/preregistration.json --question "..."
+python -B <exp-runner>/scripts/prereg.py add   <파일> --code scripts/run_x.py --data data/x.json --output reports/experiments/x/result
+python -B <exp-runner>/scripts/prereg.py fix   <파일> --by "사용자: 고정하고 실행"
+python -B <exp-runner>/scripts/prereg.py check <파일> --before-run
+```
+
+- `fix`는 빈칸(TODO)이 남았거나, 코드·자료 해시가 다르거나, 결과가 이미 있으면 거부한다.
+- `check`는 고정한 뒤 규칙이나 파일이 바뀌면 실패한다. 실패를 없애려고 고정한 파일을 고치지 않는다. 결과를 보기 전의 꼭 필요한 변경만 승인받아 `deviate`로 남긴다.
+- 해시는 실수와 사후 변경을 드러내는 장치다. 파일을 통째로 새로 쓰는 것까지 막지는 못하므로 고정한 파일은 커밋해 둔다.
+
 ## 핵심 규칙
 
 시드·데이터셋·커맨드는 그대로(verbatim) 기록, run_id 재사용 금지(재실행은 Exp-01b),

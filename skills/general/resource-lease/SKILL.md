@@ -1,6 +1,6 @@
 ---
 name: resource-lease
-description: 한 PC를 여러 세션·프로젝트가 함께 쓸 때 GPU와 긴 CPU 작업을 작업공간 공용 예약 파일로 예약하고 실행한다. GPU를 쓰는 학습·추론·평가(Ollama 같은 로컬 LLM 호출 묶음 포함), 1분 넘는 무거운 CPU 작업(전체 시험·실험·벤치마크) 전에, 또는 "GPU 점유", "자원 예약", "resource lease", "누가 GPU 쓰고 있나" 요청에 사용한다.
+description: 한 PC를 여러 세션·프로젝트가 함께 쓸 때 GPU와 긴 CPU 작업을 작업공간 공용 예약 파일로 예약하고 실행한다. GPU를 쓰는 학습·추론·평가(Ollama 같은 로컬 LLM 호출 묶음 포함), 1분 넘는 무거운 CPU 작업(전체 시험·실험·벤치마크) 전에, 또는 "GPU 점유", "자원 예약", "resource lease", "누가 GPU 쓰고 있나", "작업 멈췄나", "끊긴 작업 이어서" 요청에 사용한다.
 ---
 
 # Resource Lease
@@ -39,13 +39,30 @@ url = "http://127.0.0.1:11434"
 | GPU 작업 | `L run --name d2-e3 --gpu --cpu 4 --expect 3h -- python train.py --workers 4` |
 | Ollama 클라이언트(로컬 LLM 평가 등) | `L run --name m2-eval --gpu --ollama --cpu 2 -- vqa eval` |
 | 긴 CPU 작업 | `L run --name pytest --cpu 2 --expect 10m -- python -m pytest -q` |
+| 몇 시간 걸리는 작업 | 아래 "긴 작업" |
+| 끝난 작업의 결과 보기 | `L history` (`--failed`, `--limit 20`, `--json`) |
 | 이미 도는 프로세스에 붙이기 | `L acquire --name x --cpu 2 --pid <Windows PID>` → 나중에 `L release <ID>` |
 
 - `run`은 자리가 없으면 기다린다(먼저 기다린 요청이 제 몫을 잡아 둔다). `--no-wait`는 바로, `--timeout 30m`은 그 뒤 종료 코드 75로 끝난다. 명령이 끝나면 예약을 풀고 명령의 종료 코드를 돌려준다.
 - 명령에는 `RESOURCE_LEASE_ID`·`RESOURCE_LEASE_CPU`·`RESOURCE_LEASE_GPU`가 넘어간다. 그 안에서 다시 `run`하면 바깥 예약을 쓴다. 프로젝트 CLI가 스스로 예약할 때도 `RESOURCE_LEASE_ID`가 있으면 다시 예약하지 않는다.
 - `--workers`·`--threads`는 예약한 `--cpu`에 맞춘다. 부하 측정처럼 PC를 혼자 써야 하면 예산 전부(`--cpu 10`, GPU도 쓰면 `--gpu`)를 잡는다.
 - Git Bash의 `$$`·`$!`는 Windows PID가 아니다. `acquire --pid`에는 Windows PID를 준다.
-- 종료 코드: 75 예약 못 함·대기 시간 초과, 2 잘못된 요청, 3 예약 파일을 쓸 수 없음.
+- 종료 코드: 75 예약 못 함·대기 시간 초과, 76 시작 전 확인 실패(입력 없음·디스크 부족), 2 잘못된 요청, 3 예약 파일을 쓸 수 없음.
+
+## 긴 작업: 시작 전 확인, 멈춤, 이어서 하기
+
+```powershell
+python <L 경로> run --name d2-train --gpu --cpu 4 --expect 6h --need data/train.json --need-free D:/out=40GB --watch D:/out/train.log --stall 20m --resume "python train.py --resume D:/out/last.pt" -- python train.py --out D:/out
+```
+
+1. **시작 전:** 입력은 `--need`, 디스크 여유는 `--need-free`로 적는다. 기다리기 전과 자리가 난 뒤에 한 번씩 보고, 모자라면 시작하지 않는다. 몇 시간짜리는 먼저 아주 작은 입력으로 끝까지(저장·재개 포함) 돌려 본다.
+2. **도는 중:** `--watch`에 로그 파일이나 출력 폴더를 적으면 `status`가 마지막 새 출력이 얼마 전인지 보여 주고, `--stall`(기본 15분)을 넘으면 "멈춤 의심"이라고 적는다. 폴더는 바로 아래 항목만 본다. 체크포인트 간격보다 넉넉하게 준다.
+3. **"멈춤 의심"이나 "넘음"은 판정이 아니다.** 로그 끝, 프로세스의 CPU·GPU 사용, 디스크 오류를 확인한다. 이 도구는 작업을 끄지 않는다. 내가 시작한 작업만, 멈춘 근거를 확인한 뒤 끈다. 다른 세션의 작업이면 사용자에게 알린다.
+4. **끊긴 뒤(재부팅, 앱 종료):** `history --failed`에서 끊긴 작업과 `--resume` 명령을 본다. 체크포인트가 온전한지 확인하고 같은 옵션의 `run`으로 다시 예약해 이어서 한다. `--resume`이 없으면 처음부터 도는 명령일 수 있으므로 기존 결과를 덮어쓰는지 먼저 본다.
+   - "종료 코드 N"은 결과 파일로 다시 확인한다. CUDA 작업은 다 끝내고도 0이 아닌 코드로 끝날 수 있다.
+   - `acquire`로 잡은 예약은 결과를 알 수 없어 "결과 모름"으로 나오고 `--failed`에는 나오지 않는다.
+
+명령과 `--resume`은 기록 파일에 그대로 남는다. 토큰이나 비밀번호를 적지 않는다.
 
 ## Ollama 예약(`--ollama`)
 
@@ -59,5 +76,5 @@ Ollama 클라이언트의 GPU 작업은 클라이언트가 아니라 Ollama 서�
 ## 확인
 
 - 상태: `L status`. "예약 밖 GPU 작업"에는 nvidia-smi가 보는 CUDA 프로세스 가운데 GPU 예약에 속하지 않은 것이 나온다(예약 보유 프로세스의 자식은 그 예약에 속한다. 화면 그리기 앱(C+G)은 세지 않는다).
-- 기록: 예약 파일 옆 `leases.log.jsonl`(승인·대기·해제·만료).
+- 기록: 예약 파일 옆 `leases.log.jsonl`(승인·대기·해제·만료, 끝난 작업의 종료 코드와 이어서 하는 명령). `history`가 이것을 읽는다.
 - 시험: `python -m unittest discover -s <이 스킬>/tests -v`. 시험은 임시 예약 파일·설정만 쓴다.
