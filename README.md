@@ -54,7 +54,7 @@ python -B scripts/setup_shared_skills.py
 python -B scripts/setup_shared_skills.py --check
 ```
 
-설정기는 작업공간 `GLOBAL_RULES.md`와 사용자 전역 지침에 공용 탐색 블록을 병합합니다. 작업공간 `GLOBAL_RULES.md`에는 [공통 규칙](templates/project/GLOBAL_RULES.md) 본문도 함께 넣습니다. 드라이브·사용자명·작업공간 경로는 지침에 넣지 않습니다. `AI_SKILLS_HOME`이 설정되어 있으면 해당 ai_skills 저장소를 사용하고, 없으면 작업 프로젝트부터 상위 폴더로 `ai_skills/skills/pipelines.json`을 찾습니다. 작업공간 밖의 worktree에는 `AI_SKILLS_HOME`을 설정합니다. PC에서 저장소를 옮기면 이 설정을 다시 실행하기 전에 기존 링크 위치를 검토합니다. 다른 위치를 가리키는 링크는 자동 교체하지 않습니다.
+설정기는 사용자 전역 지침에 공용 탐색 블록을, 작업공간 `GLOBAL_RULES.md`에 [공통 규칙](templates/project/GLOBAL_RULES.md) 본문을 병합합니다. 예전 버전이 작업공간 파일에 넣은 탐색 블록은 뺍니다. 드라이브·사용자명·작업공간 경로는 지침에 넣지 않습니다. `AI_SKILLS_HOME`이 설정되어 있으면 해당 ai_skills 저장소를 사용하고, 없으면 작업 프로젝트부터 상위 폴더로 `ai_skills/skills/pipelines.json`을 찾습니다. 작업공간 밖의 worktree에는 `AI_SKILLS_HOME`을 설정합니다. PC에서 저장소를 옮기면 이 설정을 다시 실행하기 전에 기존 링크 위치를 검토합니다. 다른 위치를 가리키는 링크는 자동 교체하지 않습니다.
 
 경로만 읽기 전용으로 확인할 수도 있습니다.
 

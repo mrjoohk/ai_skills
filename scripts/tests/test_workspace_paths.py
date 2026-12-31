@@ -32,7 +32,7 @@ class TestWorkspacePaths(unittest.TestCase):
         (repo / "skills/pipelines.json").write_text(json.dumps({"categories": {"general": ["example"]}, "pipelines": {}}))
         rules = repo / "templates/project/GLOBAL_RULES.md"
         rules.parent.mkdir(parents=True)
-        rules.write_text("# GLOBAL_RULES.md\n\nCommon default\n\n" + setup.merge_guidance(""), encoding="utf-8")
+        rules.write_text("# GLOBAL_RULES.md\n\nCommon default\n", encoding="utf-8")
         return repo
 
     def test_ancestors_and_worktree_git_file(self):
@@ -84,21 +84,25 @@ class TestWorkspacePaths(unittest.TestCase):
         with mock.patch.object(setup.installer, "ROOT", self.repo):
             fresh = setup.merge_workspace_rules("")
             self.assertTrue(fresh.startswith("# GLOBAL_RULES.md\n"))
-            self.assertLess(fresh.index("Common default"), fresh.index(setup.BEGIN))
-            # A file from before the defaults block: local text and the shared block stay.
-            merged = setup.merge_workspace_rules("# Mine\n\nLocal rule\n\n" + setup.merge_guidance(""))
+            self.assertIn("Common default", fresh)
+            # A file from an earlier version: local text on both sides stays, the shared block goes.
+            merged = setup.merge_workspace_rules("# Mine\n\nLocal rule\n\n" + setup.merge_guidance("") + "\nAfter it\n")
             self.assertTrue(merged.startswith("# Mine\n\nLocal rule\n"))
-            self.assertEqual((merged.count("Common default"), merged.count(setup.BEGIN)), (1, 1))
+            self.assertIn("After it\n", merged)
+            self.assertEqual((merged.count("Common default"), merged.count(setup.BEGIN), merged.count(setup.END)), (1, 0, 0))
+            with self.assertRaises(ValueError):
+                setup.merge_workspace_rules("# Mine\n" + setup.BEGIN)
             self.assertEqual(setup.merge_workspace_rules(merged), merged)
             rules = self.repo / "templates/project/GLOBAL_RULES.md"
             rules.write_text(rules.read_text(encoding="utf-8").replace("Common default", "New default"), encoding="utf-8")
             updated = setup.merge_workspace_rules(merged)
             self.assertEqual(updated, merged.replace("Common default", "New default"))
 
-    def test_real_template_matches_the_shared_guidance(self):
-        text = (setup.installer.ROOT / "templates/project/GLOBAL_RULES.md").read_text(encoding="utf-8")
-        self.assertEqual(setup.merge_guidance(text), text)
-        self.assertIn("## Project folders", setup.common_defaults())
+    def test_real_defaults_stay_short(self):
+        """Read in every session: move detail to a skill or docs/guides instead of raising the limit."""
+        defaults = setup.common_defaults()
+        self.assertIn("## Project folders", defaults)
+        self.assertLessEqual(len(defaults.encode("utf-8")), 8 * 1024)
 
     def test_setup_dry_run_and_failed_preflight_write_nothing(self):
         home = self.root / "home"

@@ -53,7 +53,7 @@ python -B scripts/setup_shared_skills.py
 python -B scripts/setup_shared_skills.py --check
 ```
 
-이 설정기는 사용자 전역 지침에는 공용 스킬 블록만, 작업공간 GLOBAL_RULES.md에는 이 팩의 공통 규칙과 공용 스킬 블록을 병합한다. 공통 규칙은 이 팩의 GLOBAL_RULES.md를 고친 뒤 설정기를 다시 실행해 반영하며, 작업공간 파일의 표시된 블록 안은 직접 고치지 않는다. PC마다 더할 규칙은 블록 밖에 적는다. 기존 지침·스킬 사본·다른 링크는 덮어쓰지 않는다. 기존 스킬 폴더가 충돌하면 아무것도 변경하지 않고 보고한다. 경로는 AI_SKILLS_HOME 또는 상위 폴더의 ai_skills/skills/pipelines.json으로 정하며, PC마다 드라이브·작업공간 이름이 달라도 된다. 프로젝트 밖 worktree에는 AI_SKILLS_HOME을 설정한다.
+이 설정기는 사용자 전역 지침에는 공용 스킬 블록만, 작업공간 GLOBAL_RULES.md에는 이 팩의 공통 규칙만 병합한다. 공통 규칙은 이 팩의 GLOBAL_RULES.md를 고친 뒤 설정기를 다시 실행해 반영하며, 작업공간 파일의 표시된 블록 안은 직접 고치지 않는다. PC마다 더할 규칙은 블록 밖에 적는다. 기존 지침·스킬 사본·다른 링크는 덮어쓰지 않는다. 기존 스킬 폴더가 충돌하면 아무것도 변경하지 않고 보고한다. 경로는 AI_SKILLS_HOME 또는 상위 폴더의 ai_skills/skills/pipelines.json으로 정하며, PC마다 드라이브·작업공간 이름이 달라도 된다. 프로젝트 밖 worktree에는 AI_SKILLS_HOME을 설정한다.
 
 공용 스크립트는 실제 프로젝트에서 실행한다. 문서·SDD 도구의 --project-root 또는 AI_PROJECT_ROOT로 프로젝트를 명시할 수 있다. 스킬 위치는 산출물 저장 위치가 아니다. 도구가 사용자 설정을 읽을 수 있는 새 세션에서 공용 스킬을 확인한다.
 

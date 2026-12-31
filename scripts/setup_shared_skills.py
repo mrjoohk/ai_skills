@@ -38,20 +38,26 @@ def merge_guidance(text):
 
 
 def common_defaults():
-    """The starter pack's GLOBAL_RULES.md without its title and its copy of the shared block."""
+    """The starter pack's GLOBAL_RULES.md without its title."""
     text = (installer.ROOT / "templates/project/GLOBAL_RULES.md").read_text(encoding="utf-8")
     title, _, body = text.partition("\n")
-    if not title.startswith("# ") or body.count(BEGIN) != 1 or DEFAULTS_BEGIN in body:
+    if not title.startswith("# ") or not body.strip() or BEGIN in body or DEFAULTS_BEGIN in body:
         raise ValueError("Unexpected structure in templates/project/GLOBAL_RULES.md")
-    return body.split(BEGIN, 1)[0].strip()
+    return body.strip()
 
 
 def merge_workspace_rules(text):
-    """Workspace GLOBAL_RULES.md: the common defaults plus the shared block.
+    """Workspace GLOBAL_RULES.md: the common defaults, which projects read *instead of* their own copy.
 
-    Projects read this file *instead of* their own copy, so it must carry the full defaults.
+    The shared block belongs to the user-level guidance, which is what leads a session to this file; older versions
+    of this script also put it here, so take that copy out.
     """
-    return merge_guidance(merge_block(text or "# GLOBAL_RULES.md\n", DEFAULTS_BEGIN, DEFAULTS_END, common_defaults()))
+    merged = merge_block(text or "# GLOBAL_RULES.md\n", DEFAULTS_BEGIN, DEFAULTS_END, common_defaults())
+    if BEGIN not in merged and END not in merged:
+        return merged
+    before, rest = merge_guidance(merged).split(BEGIN, 1)
+    after = rest.split(END, 1)[1].strip()
+    return before.rstrip() + "\n" + ("\n" + after + "\n" if after else "")
 
 
 def guidance_paths(workspace, home, target, codex_home=None):

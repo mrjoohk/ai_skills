@@ -16,7 +16,7 @@ description: GPU 작업과 1분 넘는 무거운 CPU 작업을 예약하고 실�
 ## 도구와 설정
 
 - 도구: 이 스킬의 `scripts/resource_lease.py`(라이브러리 `scripts/leases.py`). 표준 라이브러리만 쓰므로 Python 3.11 이상 아무 인터프리터로 실행한다. 경로는 `AI_SKILLS_HOME` 또는 작업 프로젝트 위쪽의 `ai_skills`로 찾는다.
-- PC 정책: 작업공간 루트(ai_skills 옆)의 `resource_lease.toml`. `RESOURCE_LEASE_CONFIG`가 있으면 그 파일, 없으면 작업 폴더 위쪽에서 가장 가까운 것. 저장소에 넣지 않는다.
+- PC 정책: 작업공간 루트(ai_skills 옆)의 `resource_lease.toml`. `RESOURCE_LEASE_CONFIG`가 있으면 그 파일, 없으면 작업 폴더 위쪽에서 가장 가까운 것, 그것도 없으면 공용 라이브러리 옆의 것. 그래서 다른 드라이브나 작업공간 밖의 프로젝트도 같은 예약을 쓴다. 저장소에 넣지 않는다.
 
 ```toml
 lease_file = "E:/runtime/leases.json"   # PC 전체 예약 파일(상대 경로면 이 설정 파일 기준)
@@ -55,7 +55,7 @@ url = "http://127.0.0.1:11434"
 python <L 경로> run --name d2-train --gpu --cpu 4 --expect 6h --need data/train.json --need-free D:/out=40GB --watch D:/out/train.log --stall 20m --resume "python train.py --resume D:/out/last.pt" -- python train.py --out D:/out
 ```
 
-1. **시작 전:** 입력은 `--need`, 디스크 여유는 `--need-free`로 적는다. 기다리기 전과 자리가 난 뒤에 한 번씩 보고, 모자라면 시작하지 않는다. 몇 시간짜리는 먼저 아주 작은 입력으로 끝까지(저장·재개 포함) 돌려 본다.
+1. **시작 전:** 입력은 `--need`, 디스크 여유는 `--need-free`로 적는다. 기다리기 전과 자리가 난 뒤에 한 번씩 보고, 모자라면 시작하지 않는다. 몇 시간짜리는 먼저 아주 작은 입력으로 끝까지(저장·재개 포함) 돌려 본다. 파일 검증처럼 나눌 수 있는 작업은 묶음마다 결과를 따로 저장하고 `run`도 묶음마다 한다. 묶음 사이에 다른 세션이 자리를 얻을 수 있고, 끊겨도 그 묶음만 다시 하면 된다.
 2. **도는 중:** `--watch`에 로그 파일이나 출력 폴더를 적으면 `status`가 마지막 새 출력이 얼마 전인지 보여 주고, `--stall`(기본 15분)을 넘으면 "멈춤 의심"이라고 적는다. 폴더는 바로 아래 항목만 본다. 체크포인트 간격보다 넉넉하게 준다.
 3. **"멈춤 의심"이나 "넘음"은 판정이 아니다.** 로그 끝, 프로세스의 CPU·GPU 사용, 디스크 오류를 확인한다. 이 도구는 작업을 끄지 않는다. 내가 시작한 작업만, 멈춘 근거를 확인한 뒤 끈다. 다른 세션의 작업이면 사용자에게 알린다.
 4. **끊긴 뒤(재부팅, 앱 종료):** `history --failed`에서 끊긴 작업과 `--resume` 명령을 본다. 체크포인트가 온전한지 확인하고 같은 옵션의 `run`으로 다시 예약해 이어서 한다. `--resume`이 없으면 처음부터 도는 명령일 수 있으므로 기존 결과를 덮어쓰는지 먼저 본다.
