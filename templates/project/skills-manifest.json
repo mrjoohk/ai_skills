@@ -11,7 +11,8 @@
     "cursor-task-formatter",
     "code-reviewer",
     "project-summarizer",
-    "work-cycle"
+    "work-cycle",
+    "obscura-browser"
   ],
   "skills": [
     "core-engineering",
@@ -35,7 +36,8 @@
     "cursor-task-formatter",
     "code-reviewer",
     "project-summarizer",
-    "work-cycle"
+    "work-cycle",
+    "obscura-browser"
   ],
   "targets": [],
   "files": [],

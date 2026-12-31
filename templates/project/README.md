@@ -57,7 +57,7 @@ python -B scripts/setup_shared_skills.py --check
 
 공용 스크립트는 실제 프로젝트에서 실행한다. 문서·SDD 도구의 --project-root 또는 AI_PROJECT_ROOT로 프로젝트를 명시할 수 있다. 스킬 위치는 산출물 저장 위치가 아니다. 도구가 사용자 설정을 읽을 수 있는 새 세션에서 공용 스킬을 확인한다.
 
-고정 버전·독립 배포가 필요하면 설치기의 기존 프로젝트 copy 모드를 사용하거나 `python -B scripts/build_project_template.py --mode snapshot --project-root <별도_시작팩>`으로 두 런타임의 22개 스킬 사본을 만든다. 기본 모드는 skills/pipelines.json의 project_template.mode=shared다. --check는 읽기 전용이며, --prune은 이전 manifest 지문과 일치하는 생성 파일만 정리한다. 사용자 수정·추가 파일은 보존한다. 기존 프로젝트 사본과 공용 등록을 병용하면 이름이 중복될 수 있으므로 차이를 검토한 뒤 전환한다.
+고정 버전·독립 배포가 필요하면 설치기의 기존 프로젝트 copy 모드를 사용하거나 `python -B scripts/build_project_template.py --mode snapshot --project-root <별도_시작팩>`으로 두 런타임의 23개 스킬 사본을 만든다. 기본 모드는 skills/pipelines.json의 project_template.mode=shared다. --check는 읽기 전용이며, --prune은 이전 manifest 지문과 일치하는 생성 파일만 정리한다. 사용자 수정·추가 파일은 보존한다. 기존 프로젝트 사본과 공용 등록을 병용하면 이름이 중복될 수 있으므로 차이를 검토한 뒤 전환한다.
 
 스킬은 필요한 태스크에서만 읽는다. 전체 설계 파이프라인과 추적 규약을 매 요청마다 실행하지 않는다. 도구 사용 권한은 현재 런타임과 태스크 범위를 따른다.
 

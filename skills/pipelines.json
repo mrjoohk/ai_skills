@@ -57,7 +57,8 @@
     "general": [
       "project-summarizer",
       "resource-lease",
-      "work-cycle"
+      "work-cycle",
+      "obscura-browser"
     ]
   },
   "pipelines": {
@@ -187,11 +188,12 @@
       ]
     },
     "general": {
-      "description": "프로젝트 요약 문서 생성·갱신, PC 공용 GPU·CPU 예약, 작업 단위 마감(검사·기록·커밋·다음 항목)",
+      "description": "프로젝트 요약 문서 생성·갱신, PC 공용 GPU·CPU 예약, 작업 단위 마감(검사·기록·커밋·다음 항목), 에이전트 기본 브라우저",
       "skills": [
         "project-summarizer",
         "resource-lease",
-        "work-cycle"
+        "work-cycle",
+        "obscura-browser"
       ]
     }
   },
@@ -422,6 +424,9 @@
     "work-cycle": [
       "scripts/cycle_check.py"
     ],
+    "obscura-browser": [
+      "references/install.md"
+    ],
     "resource-lease": [
       "scripts/leases.py",
       "scripts/resource_lease.py"
@@ -446,7 +451,8 @@
       "cursor-task-formatter",
       "code-reviewer",
       "project-summarizer",
-      "work-cycle"
+      "work-cycle",
+      "obscura-browser"
     ],
     "targets": [
       "claude",

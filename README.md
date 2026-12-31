@@ -1,6 +1,6 @@
 # AI Skills Library
 
-스킬 **41개**를 파이프라인과 작업 흐름에 따라 **8개 분류 폴더**로 관리합니다.
+스킬 **42개**를 파이프라인과 작업 흐름에 따라 **8개 분류 폴더**로 관리합니다.
 정본은 `skills/<분류>/<스킬>/`입니다. 같은 스킬을 여러 파이프라인에 복제하지 않습니다.
 
 ## 파이프라인별 폴더
@@ -21,7 +21,8 @@
 
 ## 자료 찾기
 
-- [공통 규칙 v5·프로젝트 폴더 구조·work-cycle](docs/global-rules-review-2026-12-30.md): GLOBAL_RULES 검토 결과, 새 프로젝트 생성기, 작업 단위 마감 스킬.
+- [공통 규칙·프로젝트 폴더 구조·work-cycle](docs/global-rules-review-2026-12-30.md): GLOBAL_RULES 검토 결과, 새 프로젝트 생성기, 작업 단위 마감 스킬.
+- [다른 PC의 스킬 개선안 검토](docs/skill-proposal-review-2026-12-31.md): 채택·보류 판정과 순서
 - [icd-writer 스킬 추가·office-drm-bridge v1.6](docs/icd-writer-skill-2026-11-02.md): ICD 그림·검사 스킬(sdd-uml 엔진), 워커 연산 `icd`.
 - [office-drm-bridge v1.5 Office 그림 내보내기](docs/office-drm-bridge-update-2026-11-02.md): `render` — PowerPoint 슬라이드·Word 쪽·Excel 차트를 그림으로(기본 quarantine).
 - [drmHWP 최신 브리지·HWP 비교](docs/office-drm-bridge-update-2026-10-31.md): 최신본 일치 확인, test_hwpx 의존성 점검과 누락 E2E 드라이버 포함.
@@ -87,7 +88,7 @@ python scripts/install_skills.py --pipeline engineering --target both --project-
 
 새 프로젝트는 `python -B scripts/new_project.py --project-root <경로> --name "<이름>"`으로 만듭니다. [templates/project/](templates/project/README.md)의 진입점·프로젝트 규칙·인계 문서 틀과 폴더 구조가 들어가며, 이미 있는 파일은 덮어쓰지 않습니다. 기본 시작 팩은 공용 스킬을 참조하며 스킬 사본을 포함하지 않습니다. 대장·빈 로그·검증 도구는 추적 규약을 선택한 프로젝트만 사용합니다.
 
-시작 팩의 shared 설정과 `skills-manifest.json`은 아래 명령으로 검사합니다. 고정 배포용 22개 스킬 사본이 필요하면 `--mode snapshot --project-root <별도_시작팩>`으로 생성합니다. 사용자가 수정한 배포본은 자동 덮어쓰거나 삭제하지 않습니다. 이전 관리 파일 중 더 이상 필요하지 않은 무수정 파일만 명시한 `--prune`으로 정리합니다.
+시작 팩의 shared 설정과 `skills-manifest.json`은 아래 명령으로 검사합니다. 고정 배포용 23개 스킬 사본이 필요하면 `--mode snapshot --project-root <별도_시작팩>`으로 생성합니다. 사용자가 수정한 배포본은 자동 덮어쓰거나 삭제하지 않습니다. 이전 관리 파일 중 더 이상 필요하지 않은 무수정 파일만 명시한 `--prune`으로 정리합니다.
 
 ```powershell
 python scripts/build_project_template.py

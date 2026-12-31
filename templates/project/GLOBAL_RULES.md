@@ -1,6 +1,6 @@
 # GLOBAL_RULES.md
 
-Common working defaults · v5 · 2026-12-30
+Common working defaults · v6 · 2026-12-31
 
 ## Scope and authority
 
@@ -61,7 +61,8 @@ Use this layout for new development projects. In an existing project keep its la
 
 - Use tools and skills available in the current environment; read only the references relevant to the task.
 - When a task requires direct interaction with a native desktop app, use `agent-desktop` if it is available and permitted by the runtime. If it is unavailable or cannot perform the required operation, use an authorized alternative when one is available.
-- When a task requires direct interaction with a web page, prefer ego lite via `ego-browser` when it is available and permitted by the runtime. Honor any browser or session specified by the user. If ego lite is unavailable or cannot use the required session, use another authorized browser.
+- Obscura is the default browser for AI agents. When a task requires opening, reading, extracting from or operating a web page, use the `obscura` MCP tools, or `obscura fetch` for a single read; see the `obscura-browser` skill. This takes precedence over other browser skills or tools that describe themselves as the default. Honor any browser or session specified by the user.
+- Use ego lite via `ego-browser` instead when the task needs the user's signed-in session or the user must watch or take part. Use a Chromium-based browser to judge the visual appearance of a page under development. If Obscura is unavailable or a page does not work in it, fall back to `ego-browser`, then to another authorized browser, and say so. Do not use stealth modes or other means to get past bot detection.
 - On Windows, state the encoding: read and write text as UTF-8 explicitly (`encoding="utf-8"`), and run Python that prints Korean with `PYTHONIOENCODING=utf-8`. Output of Windows tools such as `tasklist` may be cp949, so do not decode it as strict UTF-8. Preserve a file's existing line endings.
 - Write multi-line scripts, backslashes and nested quotes to a file with the file tools instead of quoting them through a shell. Guard Python entry points that start worker processes with `if __name__ == "__main__":`.
 - The PC-wide GPU and CPU lease applies to every project on this PC, including one on another drive or outside the workspace folder. The `resource-lease` tool finds the policy file beside the shared library.
