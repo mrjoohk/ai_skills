@@ -13,7 +13,7 @@
 |------|------|-----------|
 | `project-summarizer` | 프로젝트 요약 생성/갱신, 길어진 인계 문서 나누기, 진척 막대 | `project_summary.md`, `rd/HANDOFF.md`, `rd/history/` |
 | [`resource-lease`](../../skills/general/resource-lease/SKILL.md) | 세션·프로젝트가 함께 쓰는 PC의 GPU·긴 CPU 작업 예약, 시작 전 확인, 멈춤 표시, 끊긴 작업 찾기 | 예약 파일·기록 |
-| [`work-cycle`](../../skills/general/work-cycle/SKILL.md) | 작업 한 단위의 검사·인계 기록·커밋·push·다음 항목을 질문 한 번으로 묶기 | 갱신된 `rd/HANDOFF.md`, 커밋 |
+| [`work-cycle`](../../skills/general/work-cycle/SKILL.md) | 작업 한 단위의 검사·인계 기록·커밋·push·다음 항목을 질문 한 번으로 묶기, 끊긴 작업 재개, 같은 종류 묶어 하기 | 갱신된 `rd/HANDOFF.md`, 커밋 |
 | [`obscura-browser`](../../skills/general/obscura-browser/SKILL.md) | 에이전트 기본 브라우저: 웹페이지 읽기·추출·조작 | 추출한 글, 스크린샷 |
 
 ---

@@ -1,6 +1,6 @@
 # GLOBAL_RULES.md
 
-Common working defaults · v6 · 2026-12-31
+Common working defaults · v7 · 2026-12-31
 
 ## Scope and authority
 
@@ -66,6 +66,8 @@ Use this layout for new development projects. In an existing project keep its la
 - On Windows, state the encoding: read and write text as UTF-8 explicitly (`encoding="utf-8"`), and run Python that prints Korean with `PYTHONIOENCODING=utf-8`. Output of Windows tools such as `tasklist` may be cp949, so do not decode it as strict UTF-8. Preserve a file's existing line endings.
 - Write multi-line scripts, backslashes and nested quotes to a file with the file tools instead of quoting them through a shell. Guard Python entry points that start worker processes with `if __name__ == "__main__":`.
 - The PC-wide GPU and CPU lease applies to every project on this PC, including one on another drive or outside the workspace folder. The `resource-lease` tool finds the policy file beside the shared library.
+- On Windows, `find` means GNU find in Git Bash and a text search in cmd, so a script that calls it from the wrong shell can scan a whole drive: call the intended one by path or use another command. On exFAT drives renaming a folder can fail now and then: retry a few times, or build on NTFS and copy the result.
+- Do not only wait for a long job to finish. Before starting it, know its usual duration and one sign of progress (log, output file, step count); check that sign while it runs, and when it stops changing, look into the cause and tell the user. `resource-lease` shows this in `status` for jobs started with `--watch` and `--stall`.
 - Match verification to the change. Prefer a regression check for a reproducible bug; use content, link, schema or layout checks for documents as appropriate. Low-impact edits do not automatically need new tests or CI.
 - Run applicable required checks. Broaden or repeat them when changes, failures or unresolved concerns justify it.
 - Report what was actually run, observed, skipped or unavailable. Cite evidence for material measurements; a local check is not a CI result, and a simulation is not an application test.
@@ -76,7 +78,7 @@ Use this layout for new development projects. In an existing project keep its la
 - Honor the requested format and existing canonical location. Tables may stay in Markdown, and diagrams may use Mermaid when the target supports it. Create extra exports only when useful or requested.
 - Update current canonical documents in place; preserve important historical decisions separately. Do not keep an obsolete current value merely to retain its history.
 - Create only necessary folders and records. If logging is enabled, the main agent owns shared IDs and logs; workers return change summaries for one batched update.
-- Close each unit of work that changed a repository with the `work-cycle` skill: verify, update HANDOFF.md, check for secrets and backlog, then ask one question that covers commit, push and the next item. Commit and push only as PROJECT_RULES.md or the user allows; "next step" alone does not approve either.
+- Close each unit of work that changed a repository with the `work-cycle` skill: verify, update HANDOFF.md, check for secrets and backlog, then ask one question that covers commit, push and the next item. Sessions in one checkout share the git index: commit by naming your paths, and check that nothing of another session is included. Commit and push only as PROJECT_RULES.md or the user allows; "next step" alone does not approve either.
 - Finish with the outcome, relevant verification and material limitations. Disclose unresolved work; do not declare completion solely because it has been registered in a ledger.
 
 

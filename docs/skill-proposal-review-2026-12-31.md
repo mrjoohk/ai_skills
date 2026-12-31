@@ -18,6 +18,17 @@
 | 6.6 `ui-feedback` | 보류 | 재작업 근거가 한 프로젝트(PFD)뿐이다. 먼저 그 프로젝트의 `PROJECT_RULES.md`에 요소별 표를 두고 써 본다 |
 | 6.7 `interface-change` | 보류, 기존 스킬에 | `icd-writer`(문서)와 `sim-physics-auditor`(부호·단위·좌표)가 나눠 맡고 있다. ICD 버전 차이 → 영향 모듈 절차만 `icd-writer`에 더하는 편이 작다 |
 
+## 이 저장소에 반영한 것 (2026-12-31)
+
+| 제안 | 반영 |
+|---|---|
+| 6.2-2 | GLOBAL_RULES v7: 끝나기만 기다리지 않고 진행 신호를 확인한다 |
+| 6.2-3 | GLOBAL_RULES v7: `find` 혼동, exFAT 이름 바꾸기, 공유 git index. `work-cycle`: 경로를 지정한 커밋, `cycle_check.py`의 `STAGED` 표시 |
+| 6.3 | `work-cycle`의 [steps.md](../skills/general/work-cycle/references/steps.md): 끊긴 곳 찾기, 같은 종류 묶기, 설계·구현 단계 |
+| 6.5 | `context-engineering`의 [split-rules.md](../skills/engineering_pipeline/context-engineering/references/split-rules.md), `cycle_check.py`의 30 KB 초과 `RULES` 경고 |
+
+남은 것: 6.1 등록 복구와 디스크 이벤트 확인, 6.4 `release-package`는 그 PC에서 한다. 6.6, 6.7은 보류다.
+
 ## 개선안에서 다시 확인할 것
 
 - **Codex 스킬 누락:** 이 저장소의 설정기는 Codex용 링크를 `~/.codex/skills`가 아니라 `~/.agents/skills`에 만든다. 그 폴더를 보고 다시 판단한다.
@@ -27,6 +38,6 @@
 ## 권하는 순서
 
 1. 그 PC: 저장소 받기 → 등록 복구 → 디스크 이벤트 확인.
-2. 이 저장소: 공통 규칙 두 줄, `work-cycle` 보강(재개·묶음·공유 index), 규칙 파일 크기 경고와 나누는 절차.
+2. 이 저장소: 공통 규칙 두 줄, `work-cycle` 보강(재개·묶음·공유 index), 규칙 파일 크기 경고와 나누는 절차. **반영함.**
 3. 그 PC: `release-package`를 실제 배포 한 건으로 설계하고 시험.
 4. 한 달 쓴 뒤 `ui-feedback`, `interface-change`를 다시 판단한다.

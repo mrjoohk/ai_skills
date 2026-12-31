@@ -422,7 +422,11 @@
       "templates/icd-v1/uml/IFC_STATE.puml"
     ],
     "work-cycle": [
-      "scripts/cycle_check.py"
+      "scripts/cycle_check.py",
+      "references/steps.md"
+    ],
+    "context-engineering": [
+      "references/split-rules.md"
     ],
     "obscura-browser": [
       "references/install.md"

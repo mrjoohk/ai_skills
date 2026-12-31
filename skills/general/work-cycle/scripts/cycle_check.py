@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only check before closing a unit of work: backlog, unpushed commits, secrets, large files.
+"""Read-only check before closing a unit of work: backlog, staged and unpushed work, secrets, oversized files.
 
 Exit code: 0 nothing blocking, 1 something must be looked at, 2 could not run.
 Secret values are never printed, only their location and kind.
@@ -17,6 +17,9 @@ SCAN_BYTES = 2 * 2**20        # untracked files above this are not read for secr
 BACKLOG_FILES = 30
 BACKLOG_DAYS = 3
 HANDOFF_BYTES = 20 * 2**10
+RULES_BYTES = 30 * 2**10
+RULE_FILES = ("PROJECT_RULES.md", "GLOBAL_RULES.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md")
+SHOWN_STAGED = 20
 
 SECRETS = [
     ("private key", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")),
@@ -84,8 +87,9 @@ def inspect(root, mode="worktree", now=None):
     # Before the first commit there is no HEAD; the index is all there is to compare.
     base = ["HEAD"] if has_head else ["--cached"]
     tracked = names(git(root, "diff", "--name-only", "-z", "--no-renames", *base))
+    staged = names(git(root, "diff", "--cached", "--name-only", "-z", "--no-renames"))
     result = {"root": str(root), "mode": mode, "branch": git(root, "branch", "--show-current").strip() or "(detached)",
-              "changed": len(tracked), "untracked": len(untracked), "upstream": upstream or None,
+              "changed": len(tracked), "untracked": len(untracked), "staged": staged, "upstream": upstream or None,
               "ahead": None, "behind": None, "oldest_change_days": None,
               "secrets": [], "large": [], "blockers": [], "warnings": []}
     # Age of the changes themselves: a quiet repository edited a minute ago has no backlog.
@@ -136,6 +140,14 @@ def inspect(root, mode="worktree", now=None):
     if pending and (pending >= BACKLOG_FILES or (result["oldest_change_days"] or 0) >= BACKLOG_DAYS):
         result["warnings"].append(
             f"BACKLOG: {pending} uncommitted file(s), oldest changed {result['oldest_change_days'] or 0} day(s) ago")
+    # The index belongs to the checkout, not the session: these may be someone else's.
+    if staged and mode == "worktree":
+        result["warnings"].append(f"STAGED: {len(staged)} file(s) already staged; leave out any that are not yours")
+    for name in RULE_FILES:
+        path = root / name
+        if path.is_file() and path.stat().st_size > RULES_BYTES:
+            result["warnings"].append(
+                f"RULES: {name} is {path.stat().st_size // 1024} KB and read every session; split rules from history")
     handoff = root / "rd/HANDOFF.md"
     if handoff.is_file() and handoff.stat().st_size > HANDOFF_BYTES:
         result["warnings"].append(
@@ -154,6 +166,11 @@ def report(result):
         print(f"  {item['file']} {item['mb']} MB")
     for line in result["warnings"]:
         print("WARN " + line)
+    if result["mode"] != "unpushed":
+        for name in result["staged"][:SHOWN_STAGED]:
+            print("  staged " + name)
+        if len(result["staged"]) > SHOWN_STAGED:
+            print(f"  staged ... {len(result['staged']) - SHOWN_STAGED} more (git diff --cached --name-only)")
     if not result["blockers"]:
         print("OK: nothing blocking found (pattern check, not proof)")
 

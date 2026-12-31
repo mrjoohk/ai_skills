@@ -151,6 +151,28 @@ class CycleCheckTests(unittest.TestCase):
         self.assertIn("big.bin", [x["file"] for x in result["large"]])
         self.assertIn("HANDOFF", result["warnings"][0])
 
+    def test_large_rule_file_warns_without_blocking(self):
+        self.commit("PROJECT_RULES.md", "x" * check.RULES_BYTES)
+        self.assertEqual(check.inspect(self.repo)["warnings"], [])
+        self.commit("PROJECT_RULES.md", "x" * (check.RULES_BYTES + 1))
+        code, out = self.run_main()
+        self.assertEqual(code, 0)
+        self.assertIn("RULES: PROJECT_RULES.md", out)
+
+    def test_files_staged_by_another_session_are_shown(self):
+        self.commit()
+        self.write("theirs.txt", "x")
+        self.git("add", "theirs.txt")
+        self.write("mine.txt", "y")
+        for args in ((), ("--staged",)):
+            out = self.run_main(*args)[1]
+            self.assertIn("staged theirs.txt", out)
+            self.assertNotIn("mine.txt", out)
+        # The commit form the skill recommends leaves their file staged and out of the commit.
+        self.git("add", "--", "mine.txt")
+        self.git("commit", "-q", "-m", "mine", "--", "mine.txt")
+        self.assertEqual(check.inspect(self.repo)["staged"], ["theirs.txt"])
+
     def test_not_a_repository(self):
         with mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.base)}):
             self.assertEqual(check.main(["--project-root", str(self.base)]), 2)
